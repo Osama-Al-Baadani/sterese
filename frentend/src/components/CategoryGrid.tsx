@@ -28,14 +28,18 @@ export default async function CategoryGrid({ items }: { items: DeptItem[] }) {
 
       <div className="relative mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
         <div className="mb-3.5 flex items-center justify-between gap-3 sm:mb-7">
-          <h2 className="text-base font-extrabold text-navy-900 sm:text-2xl">
+          <h2 className="flex items-center gap-2.5 text-base font-extrabold text-navy-900 sm:text-2xl">
+            <span
+              aria-hidden
+              className="h-5 w-1 shrink-0 rounded-full bg-gradient-to-b from-gold-500 to-brand-600 sm:h-7"
+            />
             {t("shopByDepartment")}
           </h2>
 
           <Link
             href="/browse"
             prefetch={true}
-            className="shrink-0 text-xs font-bold text-brand-700 hover:underline sm:text-sm"
+            className="shrink-0 rounded-full border border-brand-200 bg-white px-3.5 py-1.5 text-xs font-bold text-brand-700 shadow-2xs transition hover:border-brand-600 hover:bg-brand-600 hover:text-white sm:text-sm"
           >
             {t("seeAll")}
           </Link>

@@ -21,14 +21,22 @@ export default function CategoryNavBar({ categories, locale }: { categories: Cat
 
   return (
     <nav
-      className="relative z-30 hidden border-b border-navy-900/8 bg-white md:block"
+      className="relative z-30 hidden border-b border-navy-900/[0.07] bg-white/95 backdrop-blur-md md:block"
       onMouseLeave={() => setOpenId(null)}
     >
-      <div className="mx-auto flex max-w-7xl items-center gap-5 px-4 py-2.5 text-sm font-semibold text-navy-700 sm:px-6 lg:px-8">
-        <Link href="/" prefetch={true} className="whitespace-nowrap transition hover:text-brand-700">
+      <div className="mx-auto flex max-w-7xl items-center gap-1.5 overflow-x-auto px-4 py-2 text-sm font-semibold text-navy-700 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:px-6 lg:px-8">
+        <Link
+          href="/"
+          prefetch={true}
+          className="whitespace-nowrap rounded-full px-3 py-1.5 transition hover:bg-brand-50 hover:text-brand-700"
+        >
           {t("home")}
         </Link>
-        <Link href="/browse" prefetch={true} className="whitespace-nowrap transition hover:text-brand-700">
+        <Link
+          href="/browse"
+          prefetch={true}
+          className="whitespace-nowrap rounded-full px-3 py-1.5 transition hover:bg-brand-50 hover:text-brand-700"
+        >
           {t("allDepartments")}
         </Link>
 
@@ -39,12 +47,13 @@ export default function CategoryNavBar({ categories, locale }: { categories: Cat
               <Link
                 href={`/browse?category=${root.id}`}
                 prefetch={true}
-                className={`flex items-center gap-1 whitespace-nowrap py-1 transition hover:text-brand-700 ${openId === root.id ? "text-brand-700" : ""
-                  }`}
+                className={`flex items-center gap-1 whitespace-nowrap rounded-full px-3 py-1.5 transition hover:bg-brand-50 hover:text-brand-700 ${
+                  openId === root.id ? "bg-brand-50 text-brand-700" : ""
+                }`}
               >
                 {localizedName(root, locale)}
                 {kids.length > 0 && (
-                  <ChevronDown className={`h-3.5 w-3.5 transition ${openId === root.id ? "rotate-180" : ""}`} aria-hidden />
+                  <ChevronDown className={`h-3.5 w-3.5 transition ${openId === root.id ? "rotate-180 text-brand-600" : ""}`} aria-hidden />
                 )}
               </Link>
             </div>
@@ -54,7 +63,7 @@ export default function CategoryNavBar({ categories, locale }: { categories: Cat
 
       {openId !== null && openKids.length > 0 && (
         <div
-          className="absolute inset-x-0 top-full border-b border-navy-900/8 bg-white shadow-lg"
+          className="absolute inset-x-0 top-full rounded-b-2xl border-b border-navy-900/10 bg-white shadow-[0_20px_40px_-15px_rgba(17,34,64,0.16)]"
           onMouseEnter={() => setOpenId(openId)}
         >
           <div className="mx-auto grid max-w-7xl grid-cols-2 gap-6 px-4 py-6 sm:px-6 md:grid-cols-4 lg:grid-cols-6 lg:px-8">
@@ -65,14 +74,15 @@ export default function CategoryNavBar({ categories, locale }: { categories: Cat
                   <Link
                     href={`/browse?category=${kid.id}`}
                     prefetch={true}
-                    className="mb-2 block font-bold text-navy-900 transition hover:text-brand-700"
+                    className="mb-2 flex items-center gap-1.5 font-extrabold text-navy-900 transition hover:text-brand-600"
                   >
+                    <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-gold-500" aria-hidden />
                     {localizedName(kid, locale)}
                   </Link>
                   <ul className="space-y-1.5 text-sm text-navy-500">
                     {grandkids.map((gk) => (
                       <li key={gk.id}>
-                        <Link href={`/browse?category=${gk.id}`} prefetch={true} className="transition hover:text-brand-700">
+                        <Link href={`/browse?category=${gk.id}`} prefetch={true} className="transition hover:text-brand-600">
                           {localizedName(gk, locale)}
                         </Link>
                       </li>

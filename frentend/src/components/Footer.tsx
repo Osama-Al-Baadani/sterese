@@ -76,25 +76,27 @@ export default async function Footer({ settings }: { settings: StoreSettings }) 
   );
 
   return (
-    <footer className="mt-auto border-t border-white/10 bg-gradient-to-b from-navy-900 to-[#121c30] text-white">
+    <footer className="mt-auto border-t-2 border-gold-500/80 bg-gradient-to-b from-navy-900 via-navy-950 to-[#091222] text-white">
       <div className="mx-auto max-w-7xl px-4 pt-14 pb-10 sm:px-6 lg:px-8">
         {/* Main 5-column grid */}
         <div className="grid gap-8 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5">
           {/* Col 1: Identity & Social */}
           <div>
             <div className="flex items-center gap-3">
-              <Image
-                src="/logo.png"
-                // Localized store logo alt text
-                alt={tMeta("brand")}
-                width={42}
-                height={42}
-                className="h-10.5 w-auto object-contain"
-              />
+              <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-white p-1.5 shadow-md shadow-black/25">
+                <Image
+                  src="/logo.png"
+                  // Localized store logo alt text
+                  alt={tMeta("brand")}
+                  width={42}
+                  height={42}
+                  className="h-9 w-auto object-contain"
+                />
+              </span>
               <div>
                 {/* Localized store brand name and short tagline */}
                 <span className="block text-lg font-black tracking-tight">{tMeta("brand")}</span>
-                <span className="block text-xs font-semibold text-brand-500">{t("brandTagline")}</span>
+                <span className="block text-xs font-semibold text-gold-400">{t("brandTagline")}</span>
               </div>
             </div>
             <p className="mt-4 text-sm leading-6 text-navy-300">
@@ -119,7 +121,7 @@ export default async function Footer({ settings }: { settings: StoreSettings }) 
           {/* Col 2: Quick Links */}
           <div>
             <h3 className="mb-4 flex items-center gap-2 text-sm font-bold uppercase tracking-wider text-white">
-              <span className="h-1.5 w-1.5 rounded-full bg-brand-500"></span>
+              <span className="h-1.5 w-1.5 rounded-full bg-gold-500"></span>
               {t("quickLinks")}
             </h3>
             <ul className="space-y-3 text-sm text-navy-300">
@@ -154,7 +156,7 @@ export default async function Footer({ settings }: { settings: StoreSettings }) 
           {/* Col 3: Policies */}
           <div>
             <h3 className="mb-4 flex items-center gap-2 text-sm font-bold uppercase tracking-wider text-white">
-              <span className="h-1.5 w-1.5 rounded-full bg-brand-500"></span>
+              <span className="h-1.5 w-1.5 rounded-full bg-gold-500"></span>
               {t("storePolicies")}
             </h3>
             <ul className="space-y-3 text-sm text-navy-300">
@@ -184,13 +186,13 @@ export default async function Footer({ settings }: { settings: StoreSettings }) 
           {/* Col 4: Branches */}
           <div>
             <h3 className="mb-4 flex items-center gap-2 text-sm font-bold uppercase tracking-wider text-white">
-              <span className="h-1.5 w-1.5 rounded-full bg-brand-500"></span>
+              <span className="h-1.5 w-1.5 rounded-full bg-gold-500"></span>
               {t("ourBranches")}
             </h3>
             <div className="space-y-3 rounded-xl border border-white/5 bg-white/[0.02] p-3 sm:border-0 sm:bg-transparent sm:p-0">
               <div>
                 <div className="flex items-center gap-2 font-semibold text-white">
-                  <MapPin className="h-4 w-4 shrink-0 text-brand-500" aria-hidden />
+                  <MapPin className="h-4 w-4 shrink-0 text-gold-400" aria-hidden />
                   <span>{t("mainBranch")}</span>
                 </div>
                 <p className="mt-1 text-xs text-navy-300">
@@ -202,7 +204,7 @@ export default async function Footer({ settings }: { settings: StoreSettings }) 
                   href="https://share.google/NhA4nghqRUVGDB6oP"
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-brand-500/25 bg-brand-500/10 px-3 py-1.5 text-xs font-semibold text-brand-400 transition hover:bg-brand-500/20 hover:text-brand-300"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-gold-500/30 bg-gold-500/10 px-3 py-1.5 text-xs font-semibold text-gold-400 transition hover:bg-gold-500/20 hover:text-gold-300"
                 >
                   <ExternalLink className="h-3 w-3 shrink-0" aria-hidden />
                   <span>{t("viewOnMap")}</span>
@@ -214,7 +216,7 @@ export default async function Footer({ settings }: { settings: StoreSettings }) 
           {/* Col 5: Contact & App Download */}
           <div>
             <h3 className="mb-4 flex items-center gap-2 text-sm font-bold uppercase tracking-wider text-white">
-              <span className="h-1.5 w-1.5 rounded-full bg-brand-500"></span>
+              <span className="h-1.5 w-1.5 rounded-full bg-gold-500"></span>
               {t("contactUs")}
             </h3>
             {hasContactInfo && (
@@ -225,7 +227,7 @@ export default async function Footer({ settings }: { settings: StoreSettings }) 
                       href={`tel:${settings.support_phone}`}
                       className="group flex items-center gap-2.5 py-0.5 transition hover:text-white"
                     >
-                      <Phone className="h-4 w-4 shrink-0 text-brand-500 transition-transform group-hover:scale-110" aria-hidden />
+                      <Phone className="h-4 w-4 shrink-0 text-gold-400 transition-transform group-hover:scale-110" aria-hidden />
                       <span dir="ltr">{settings.support_phone}</span>
                     </a>
                   </li>
@@ -238,7 +240,7 @@ export default async function Footer({ settings }: { settings: StoreSettings }) 
                       rel="noopener noreferrer"
                       className="group flex items-center gap-2.5 py-0.5 transition hover:text-white"
                     >
-                      <MessageCircle className="h-4 w-4 shrink-0 text-brand-500 transition-transform group-hover:scale-110" aria-hidden />
+                      <MessageCircle className="h-4 w-4 shrink-0 text-gold-400 transition-transform group-hover:scale-110" aria-hidden />
                       <span dir="ltr">{settings.whatsapp_phone}</span>
                     </a>
                   </li>
@@ -249,14 +251,14 @@ export default async function Footer({ settings }: { settings: StoreSettings }) 
                       href={`mailto:${settings.support_email}`}
                       className="group flex items-center gap-2.5 py-0.5 transition hover:text-white"
                     >
-                      <Mail className="h-4 w-4 shrink-0 text-brand-500 transition-transform group-hover:scale-110" aria-hidden />
+                      <Mail className="h-4 w-4 shrink-0 text-gold-400 transition-transform group-hover:scale-110" aria-hidden />
                       <span dir="ltr">{settings.support_email}</span>
                     </a>
                   </li>
                 )}
                 {(settings.working_hours_weekday || settings.working_hours_friday) && (
                   <li className="flex items-start gap-2.5 py-0.5">
-                    <Clock className="mt-0.5 h-4 w-4 shrink-0 text-brand-500" aria-hidden />
+                    <Clock className="mt-0.5 h-4 w-4 shrink-0 text-gold-400" aria-hidden />
                     <span className="leading-relaxed">
                       {settings.working_hours_weekday}
                       {settings.working_hours_weekday && settings.working_hours_friday && <br />}
@@ -270,7 +272,7 @@ export default async function Footer({ settings }: { settings: StoreSettings }) 
             {/* Quick App Link */}
             <div className={hasContactInfo ? "mt-5 border-t border-white/10 pt-4" : "mt-2"}>
               <span className="mb-2.5 flex items-center gap-1.5 text-xs font-semibold text-navy-300">
-                <Smartphone className="h-3.5 w-3.5 text-brand-500" />
+                <Smartphone className="h-3.5 w-3.5 text-gold-400" />
                 {t("downloadApp")}
               </span>
               <div className="grid grid-cols-2 gap-2">

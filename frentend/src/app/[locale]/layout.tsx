@@ -141,7 +141,7 @@ export default async function LocaleLayout({
 
   return (
     <html lang={locale} dir={dir} className={`${cairo.variable} h-full antialiased`}>
-      <body className="min-h-full flex flex-col bg-white text-navy-900">
+      <body className="min-h-full flex flex-col bg-background text-navy-900 selection:bg-brand-100 selection:text-brand-800">
         {process.env.NEXT_PUBLIC_GTM_CONTAINER_ID && (
           <>
             <script

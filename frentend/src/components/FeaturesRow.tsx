@@ -44,21 +44,24 @@ export default async function FeaturesRow({ badges }: { badges: string[] }) {
     locale === "en" ? rawLabels.map((label, i) => translateBadgeToEn(label, defaultBadges[i])) : rawLabels;
 
   return (
-    <section className="bg-brand-50/60 py-14">
+    <section className="border-t border-navy-900/[0.06] bg-gradient-to-b from-brand-50/50 to-background py-14">
       <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
         {/* Localized section heading and meaning-matched badge icons */}
         <h2 className="mb-10 text-center text-2xl font-extrabold text-navy-900 sm:text-3xl">
           {t("featuresTitle")}
         </h2>
-        <div className="grid grid-cols-2 gap-6 sm:grid-cols-4">
+        <div className="grid grid-cols-2 gap-4 sm:grid-cols-4 sm:gap-6">
           {labels.map((label, i) => {
             const Icon = iconForBadge(rawLabels[i], i);
             return (
-              <div key={i} className="flex flex-col items-center gap-3 text-center">
-                <span className="flex h-16 w-16 items-center justify-center rounded-full bg-white text-brand-600 shadow-sm">
+              <div
+                key={i}
+                className="flex flex-col items-center gap-3.5 rounded-2xl border border-navy-900/[0.06] bg-white p-5 text-center shadow-[0_4px_16px_-6px_rgba(17,34,64,0.08)] transition-all duration-300 hover:-translate-y-0.5 hover:border-brand-200 hover:shadow-[0_12px_26px_-10px_rgba(21,99,163,0.16)]"
+              >
+                <span className="flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-brand-50 to-gold-50 text-brand-600 ring-1 ring-brand-200/60">
                   <Icon className="h-7 w-7" aria-hidden />
                 </span>
-                <span className="text-sm font-bold text-navy-900">{label}</span>
+                <span className="text-sm font-extrabold text-navy-900">{label}</span>
               </div>
             );
           })}

@@ -114,15 +114,15 @@ export default function AiAdvisorChat() {
       {isOpen && (
         <div className="mb-3 flex h-[470px] max-h-[calc(100dvh-210px)] w-[calc(100vw-1.75rem)] max-w-[380px] flex-col overflow-hidden rounded-3xl border border-navy-900/10 bg-white shadow-2xl shadow-navy-900/20 md:max-h-[calc(100dvh-120px)]">
           {/* Header */}
-          <div className="flex items-center justify-between bg-gradient-to-l from-navy-900 to-navy-700 px-4 py-3.5 text-white">
+          <div className="flex items-center justify-between bg-gradient-to-l from-navy-950 via-navy-900 to-[#14305c] px-4 py-3.5 text-white">
             <div className="flex items-center gap-2.5">
-              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-brand-500 text-navy-900 shadow-sm">
+              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-gold-500 text-navy-950 shadow-sm">
                 <Bot className="h-5 w-5" aria-hidden />
               </span>
               <div>
                 <h3 className="flex items-center gap-1.5 text-sm font-extrabold">
                   {isAr ? "المستشار الذكي للمتجر" : "Smart Store Advisor"}
-                  <Sparkles className="h-3.5 w-3.5 text-brand-500" aria-hidden />
+                  <Sparkles className="h-3.5 w-3.5 text-gold-400" aria-hidden />
                 </h3>
                 <p className="text-[11px] text-white/75">
                   {isAr ? "متصل الآن • يجيب فوراً" : "Online • Instant answers"}
@@ -248,10 +248,10 @@ export default function AiAdvisorChat() {
         type="button"
         onClick={() => setIsOpen(!isOpen)}
         title={isAr ? "المستشار الذكي — اسألني عن أي منتج أو سعر" : "Smart Advisor — Ask about products & prices"}
-        className="group flex items-center rounded-full bg-gradient-to-l from-navy-900 to-navy-700 p-1.5 text-white shadow-lg shadow-navy-900/25 ring-2 ring-brand-500/80 transition-all duration-200 hover:scale-105 hover:ring-brand-500"
+        className="group flex items-center rounded-full bg-gradient-to-l from-navy-950 via-navy-900 to-[#14305c] p-1.5 text-white shadow-lg shadow-navy-950/30 ring-2 ring-gold-500/80 transition-all duration-200 hover:scale-105 hover:ring-gold-400"
         aria-label={isAr ? "فتح المستشار الذكي" : "Open Smart Advisor"}
       >
-        <span className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-brand-500 text-navy-900 shadow-xs md:h-10 md:w-10">
+        <span className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gold-500 text-navy-950 shadow-xs md:h-10 md:w-10">
           {isOpen ? (
             <X className="h-4.5 w-4.5" aria-hidden />
           ) : (
@@ -269,7 +269,7 @@ export default function AiAdvisorChat() {
           <span className="hidden max-w-0 overflow-hidden whitespace-nowrap opacity-0 transition-all duration-200 md:block md:group-hover:max-w-44 md:group-hover:ps-2 md:group-hover:pe-2.5 md:group-hover:opacity-100">
             <span className="flex items-center gap-1 text-xs font-extrabold text-white">
               {isAr ? "المستشار الذكي" : "Smart Advisor"}
-              <Sparkles className="h-3 w-3 shrink-0 text-brand-500" aria-hidden />
+              <Sparkles className="h-3 w-3 shrink-0 text-gold-400" aria-hidden />
             </span>
           </span>
         )}

@@ -38,9 +38,9 @@ function ProductCard({ product, locale }: { product: Product; locale: string }) 
       : null;
 
   return (
-    <div className="group flex h-full flex-col overflow-hidden rounded-2xl border border-navy-900/[0.07] bg-white transition-all duration-300 hover:-translate-y-0.5 hover:border-brand-500/45 hover:shadow-[0_10px_24px_-8px_rgba(26,39,66,0.14)]">
+    <div className="group flex h-full flex-col overflow-hidden rounded-2xl border border-navy-900/[0.06] bg-white shadow-[0_2px_10px_-4px_rgba(17,34,64,0.08)] transition-all duration-300 hover:-translate-y-1 hover:border-brand-300/75 hover:shadow-[0_14px_30px_-10px_rgba(21,99,163,0.16)]">
       {/* Image area */}
-      <div className="relative aspect-square overflow-hidden border-b border-navy-900/[0.05] bg-white">
+      <div className="relative aspect-square overflow-hidden border-b border-navy-900/[0.05] bg-gradient-to-b from-slate-50/70 to-white">
         <Link
           href={`/product/${product.id}`}
           className="relative block h-full w-full"
@@ -50,12 +50,12 @@ function ProductCard({ product, locale }: { product: Product; locale: string }) 
           {/* Discount & Bundle Badges */}
           <div className="absolute top-2 end-2 z-10 flex flex-col items-end gap-1">
             {product.on_sale && (
-              <span className="rounded-md bg-rose-600 px-1.5 py-0.5 text-[10px] font-black tracking-tight text-white shadow-sm">
+              <span className="rounded-lg bg-gradient-to-l from-rose-600 to-rose-500 px-2 py-0.5 text-[10px] font-black tracking-tight text-white shadow-sm">
                 {discountPct > 0 ? `-${discountPct}%` : tCommon("sale")}
               </span>
             )}
             {bundle && (
-              <span className="rounded-md bg-emerald-600 px-1.5 py-0.5 text-[9px] font-extrabold text-white shadow-sm">
+              <span className="rounded-lg bg-emerald-600 px-2 py-0.5 text-[9.5px] font-extrabold text-white shadow-sm">
                 {bundle}
               </span>
             )}
@@ -63,14 +63,14 @@ function ProductCard({ product, locale }: { product: Product; locale: string }) 
 
           {/* Low Stock Pill */}
           {lowStockQty && (
-            <span className="absolute bottom-2 start-2 z-10 rounded-full bg-amber-500/95 px-2 py-0.5 text-[9px] font-extrabold text-white shadow-sm backdrop-blur-xs">
+            <span className="absolute bottom-2 start-2 z-10 rounded-full bg-gold-500/95 px-2 py-0.5 text-[9.5px] font-extrabold text-navy-950 shadow-sm backdrop-blur-xs">
               {locale === "ar" ? `باقي ${lowStockQty} فقط` : `Only ${lowStockQty} left`}
             </span>
           )}
 
           {/* Rating Pill floating cleanly at bottom-end of image */}
           {rating > 0 && (
-            <span className="absolute bottom-2 end-2 z-10 flex items-center gap-0.5 rounded-full bg-white/95 px-1.5 py-0.5 text-[10px] font-extrabold text-navy-900 shadow-sm backdrop-blur-xs">
+            <span className="absolute bottom-2 end-2 z-10 flex items-center gap-0.5 rounded-full border border-navy-900/[0.06] bg-white/95 px-2 py-0.5 text-[10px] font-extrabold text-navy-900 shadow-xs backdrop-blur-xs">
               <Star className="h-2.5 w-2.5 fill-gold-500 text-gold-500" aria-hidden />
               {rating.toFixed(1)}
             </span>

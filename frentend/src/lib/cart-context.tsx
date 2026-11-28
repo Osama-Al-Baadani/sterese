@@ -35,7 +35,7 @@ export interface CartActions {
     quantity?: number,
     variation?: { id: number; label: string; price?: string; image?: string | null },
   ) => void;
-  removeItem: (productId: number) => void;
+  removeItem: (productId: number, variationId?: number | null) => void;
   setQuantity: (productId: number, quantity: number, variationId?: number | null) => void;
   clear: () => void;
   refresh: () => Promise<void>;
@@ -130,6 +130,23 @@ function createCartStore(): CartStore {
     }
   };
 
+  /** Removes stale sync metadata when a product is no longer in the cart. */
+  const cleanupProductMeta = (productId: number) => {
+    const stillInCart = items.some((i) => i.product.id === productId);
+    if (stillInCart) return;
+
+    if (missingIds.includes(productId)) {
+      const nextMissing = missingIds.filter((id) => id !== productId);
+      missingIds = nextMissing.length === 0 ? EMPTY_UNAVAILABLE : nextMissing;
+    }
+
+    if (productId in changes) {
+      const nextChanges = { ...changes };
+      delete nextChanges[productId];
+      changes = Object.keys(nextChanges).length === 0 ? EMPTY_CHANGES : nextChanges;
+    }
+  };
+
   const maxQtyFor = (product: Product) =>
     effectiveMaxQty(product, storeSettings, productQtyLimits);
 
@@ -149,10 +166,10 @@ function createCartStore(): CartStore {
     addItem(product, quantity = 1, variation) {
       const effectiveProduct: Product = variation
         ? {
-            ...product,
-            price: variation.price ?? product.price,
-            images: variation.image ? [{ src: variation.image }, ...product.images] : product.images,
-          }
+          ...product,
+          price: variation.price ?? product.price,
+          images: variation.image ? [{ src: variation.image }, ...product.images] : product.images,
+        }
         : product;
 
       const max = effectiveMaxQty(effectiveProduct, storeSettings, productQtyLimits);
@@ -180,8 +197,14 @@ function createCartStore(): CartStore {
       rebuildSnapshot();
       emit();
     },
-    removeItem(productId) {
-      items = items.filter((i) => i.product.id !== productId);
+    removeItem(productId, variationId) {
+      const matches = (i: CartItem) =>
+        variationId === undefined
+          ? i.product.id === productId
+          : i.product.id === productId && (i.variationId ?? null) === variationId;
+
+      items = items.filter((i) => !matches(i));
+      cleanupProductMeta(productId);
       persist();
       rebuildSnapshot();
       emit();
@@ -194,16 +217,17 @@ function createCartStore(): CartStore {
 
       if (quantity <= 0) {
         items = items.filter((i) => !matches(i));
+        cleanupProductMeta(productId);
       } else {
         items = items.map((i) =>
           matches(i)
             ? {
-                ...i,
-                quantity: Math.min(
-                  quantity,
-                  effectiveMaxQty(i.product, storeSettings, productQtyLimits),
-                ),
-              }
+              ...i,
+              quantity: Math.min(
+                quantity,
+                effectiveMaxQty(i.product, storeSettings, productQtyLimits),
+              ),
+            }
             : i,
         );
       }
@@ -221,7 +245,11 @@ function createCartStore(): CartStore {
     },
     async refresh() {
       if (items.length === 0) return;
-      const ids = items.map((i) => i.product.id).slice(0, 100);
+
+      // Deduplicate IDs so products with multiple variations are requested once
+      const ids = Array.from(new Set(items.map((i) => i.product.id))).slice(0, 100);
+      const requestedIds = new Set(ids);
+
       syncing = true;
       rebuildSnapshot();
       emit();
@@ -229,21 +257,28 @@ function createCartStore(): CartStore {
         const res = await fetch(`/api/products?ids=${ids.join(",")}&fresh=1`, { cache: "no-store" });
         if (!res.ok) return;
         const fresh: unknown = await res.json();
-        if (!Array.isArray(fresh) || fresh.length === 0) return;
+        // Allow empty array `[]` so we can detect when all cart products were deleted
+        if (!Array.isArray(fresh)) return;
 
         const byId = new Map<number, Product>((fresh as Product[]).map((p) => [p.id, p]));
         const nextChanges: Record<number, CartChange> = {};
         const missing: number[] = [];
 
         for (const item of items) {
+          // Skip items added while the fetch was in-flight (prevents false unavailable flag)
+          if (!requestedIds.has(item.product.id)) continue;
+
           const live = byId.get(item.product.id);
           if (!live) {
-            missing.push(item.product.id);
+            if (!missing.includes(item.product.id)) missing.push(item.product.id);
             nextChanges[item.product.id] = { unavailable: true };
             continue;
           }
-          const change: CartChange = {};
-          if (Number(live.price) !== Number(item.product.price)) {
+
+          const change: CartChange = { ...nextChanges[live.id] };
+
+          // Only compare base price when item has no variation override
+          if (item.variationId == null && Number(live.price) !== Number(item.product.price)) {
             change.oldPrice = item.product.price;
             change.newPrice = live.price;
           }
@@ -255,16 +290,29 @@ function createCartStore(): CartStore {
         }
 
         items = items.map((i) => {
+          if (!requestedIds.has(i.product.id)) return i;
           const live = byId.get(i.product.id);
           if (!live) return i;
+
+          // Preserve variation-specific price and image when merging live base product
+          const mergedProduct: Product =
+            i.variationId != null
+              ? {
+                ...live,
+                price: i.product.price,
+                images: i.product.images,
+              }
+              : live;
+
           return {
             ...i,
-            product: live,
+            product: mergedProduct,
             quantity: Math.min(i.quantity, effectiveMaxQty(live, storeSettings, productQtyLimits)),
           };
         });
-        missingIds = missing;
-        changes = nextChanges;
+
+        missingIds = missing.length === 0 ? EMPTY_UNAVAILABLE : missing;
+        changes = Object.keys(nextChanges).length === 0 ? EMPTY_CHANGES : nextChanges;
         persist();
       } catch {
         // offline / transient error — keep showing the saved snapshot
@@ -283,7 +331,7 @@ function createCartStore(): CartStore {
       for (const [id, c] of Object.entries(changes)) {
         if (c.unavailable) delete next[Number(id)];
       }
-      changes = next;
+      changes = Object.keys(next).length === 0 ? EMPTY_CHANGES : next;
       persist();
       rebuildSnapshot();
       emit();
@@ -374,7 +422,9 @@ function createCartStore(): CartStore {
     },
     getSnapshot: () => snapshot,
     getServerSnapshot: () => serverSnapshot,
-    getProductQty: (productId) => items.find((i) => i.product.id === productId)?.quantity ?? 0,
+    // Sum quantities across all variations of this product
+    getProductQty: (productId) =>
+      items.reduce((sum, i) => (i.product.id === productId ? sum + i.quantity : sum), 0),
     getVariationQty: (productId, variationId) =>
       items.find(
         (i) => i.product.id === productId && (i.variationId ?? null) === (variationId ?? null),

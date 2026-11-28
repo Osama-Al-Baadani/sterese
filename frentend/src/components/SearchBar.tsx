@@ -149,7 +149,7 @@ export default function SearchBar({ keywords = [] }: { keywords?: string[] }) {
             onFocus={() => setOpen(true)}
             placeholder={t("searchPlaceholder")}
             autoComplete="off"
-            className="w-full rounded-full border border-black/5 bg-white py-2.5 ps-12 pe-10 text-base text-navy-900 shadow-xs outline-none transition focus:ring-2 focus:ring-navy-900/15 sm:ps-11 sm:text-sm"
+            className="w-full rounded-full border border-white/15 bg-white/95 py-2.5 ps-12 pe-10 text-base text-navy-900 placeholder:text-navy-400 shadow-md shadow-black/10 outline-none transition focus:bg-white focus:ring-2 focus:ring-gold-400/90 sm:ps-11 sm:text-sm"
           />
           {query && (
             <button

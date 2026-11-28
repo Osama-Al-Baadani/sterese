@@ -15,7 +15,7 @@ export default async function HomeSections({ sections }: { sections: HomeSection
   const t = await getTranslations("home");
 
   return (
-    <div className="bg-white">
+    <div>
       {visible.map(({ section, products }) => {
         const seeAllHref =
           section.source_type === "tag" && section.source_ids[0]
@@ -25,16 +25,23 @@ export default async function HomeSections({ sections }: { sections: HomeSection
               : "/browse";
 
         return (
-          <section key={section.id} className="border-t border-navy-900/5 py-10">
+          <section key={section.id} className="border-t border-navy-900/[0.05] py-9 sm:py-11">
             <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
               <SectionBannerCarousel banners={section.banners_web} title={section.title} />
 
               <div className="mb-5 flex items-center justify-between gap-3">
-                <h2 className="flex items-center gap-2 text-xl font-extrabold text-navy-900 sm:text-2xl">
+                <h2 className="flex items-center gap-2.5 text-lg font-extrabold text-navy-900 sm:text-2xl">
+                  <span
+                    aria-hidden
+                    className="h-6 w-1 shrink-0 rounded-full bg-gradient-to-b from-gold-500 to-brand-600 sm:h-7"
+                  />
                   {section.icon && <span aria-hidden>{section.icon}</span>}
                   {section.title}
                 </h2>
-                <Link href={seeAllHref} className="shrink-0 text-sm font-bold text-brand-700 hover:underline">
+                <Link
+                  href={seeAllHref}
+                  className="shrink-0 rounded-full border border-brand-200 bg-white px-3.5 py-1.5 text-xs font-bold text-brand-700 shadow-2xs transition hover:border-brand-600 hover:bg-brand-600 hover:text-white sm:text-sm"
+                >
                   {t("seeAll")}
                 </Link>
               </div>

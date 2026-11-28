@@ -37,7 +37,7 @@ export default function MobileCategoriesMenu({
       <button
         type="button"
         onClick={() => setOpen(true)}
-        className="order-last flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-black/10 bg-white/40 text-navy-900 transition hover:bg-white/70 md:hidden"
+        className="order-last flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-white/20 bg-white/10 text-white transition hover:bg-white/20 md:hidden"
         aria-label={t("categories")}
       >
         <Menu className="h-5 w-5" aria-hidden />
@@ -47,7 +47,7 @@ export default function MobileCategoriesMenu({
         typeof document !== "undefined" &&
         createPortal(
           <div className="fixed inset-0 z-50 flex md:hidden">
-            <div className="absolute inset-0 bg-navy-900/40 backdrop-blur-[2px]" onClick={() => setOpen(false)} />
+            <div className="absolute inset-0 bg-navy-950/50 backdrop-blur-[2px]" onClick={() => setOpen(false)} />
             <div className="relative me-0 ms-auto flex h-full w-[85vw] max-w-sm flex-col overflow-y-auto bg-white shadow-2xl">
               <div className="flex items-center justify-between border-b border-navy-900/8 p-4">
                 <span className="font-extrabold text-navy-900">{t("categories")}</span>
@@ -65,7 +65,7 @@ export default function MobileCategoriesMenu({
                   search box, which was the whole point of this move. */}
               <div className="flex items-center justify-between border-b border-navy-900/8 px-4 py-3">
                 <span className="text-sm font-bold text-navy-900">{t("language")}</span>
-                <LanguageSwitcher />
+                <LanguageSwitcher variant="light" />
               </div>
 
               <div className="flex-1 p-2">

@@ -6,8 +6,6 @@ import { getTranslations, setRequestLocale } from "next-intl/server";
 import { getAppConfig, getProduct, getProducts } from "@/lib/api";
 import Breadcrumbs from "@/components/Breadcrumbs";
 import FavoriteButton from "@/components/FavoriteButton";
-import Footer from "@/components/Footer";
-import Header from "@/components/Header";
 import HomeSectionProducts from "@/components/HomeSectionProducts";
 import ProductGallery from "@/components/ProductGallery";
 import ProductVariationsBox from "@/components/ProductVariationsBox";
@@ -172,7 +170,6 @@ export default async function ProductPage({ params }: { params: Promise<Params> 
 
   return (
     <>
-      <Header />
       <main className="flex-1">
         <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
           <Breadcrumbs
@@ -252,7 +249,6 @@ export default async function ProductPage({ params }: { params: Promise<Params> 
       </main>
       <TrackProductView productId={product.id} />
       <StickyMobileProductBar product={product} outOfStock={outOfStock} />
-      <Footer settings={config.storeSettings} />
 
       <script
         type="application/ld+json"

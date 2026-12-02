@@ -1,8 +1,5 @@
 import type { Metadata } from "next";
 import { getTranslations, setRequestLocale } from "next-intl/server";
-import { getAppConfig } from "@/lib/api";
-import Footer from "@/components/Footer";
-import Header from "@/components/Header";
 import OrderStatus from "@/components/OrderStatus";
 
 export async function generateMetadata({
@@ -22,17 +19,12 @@ export default async function OrderConfirmationPage({
 }) {
   const { id, locale } = await params;
   setRequestLocale(locale);
-  const config = await getAppConfig();
 
   return (
-    <>
-      <Header />
-      <main className="flex-1">
-        <div className="mx-auto max-w-xl px-4 py-8 sm:px-6 lg:px-8">
-          <OrderStatus orderId={id} />
-        </div>
-      </main>
-      <Footer settings={config.storeSettings} />
-    </>
+    <main className="flex-1">
+      <div className="mx-auto max-w-xl px-4 py-8 sm:px-6 lg:px-8">
+        <OrderStatus orderId={id} />
+      </div>
+    </main>
   );
 }

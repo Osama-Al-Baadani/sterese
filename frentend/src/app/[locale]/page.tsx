@@ -14,9 +14,7 @@ import type { HomeSection } from "@/lib/types";
 import AnnouncementBar from "@/components/AnnouncementBar";
 import CategoryGrid, { type DeptItem } from "@/components/CategoryGrid";
 import FeaturesRow from "@/components/FeaturesRow";
-import Footer from "@/components/Footer";
 import GridHero from "@/components/GridHero";
-import Header from "@/components/Header";
 import HomeSections from "@/components/HomeSections";
 import PromoBanner from "@/components/PromoBanner";
 import PromoCards from "@/components/PromoCards";
@@ -138,7 +136,6 @@ export default async function Home({
 
   return (
     <>
-      <Header />
       {storeSettings.announcement_active && storeSettings.announcement_text && (
         <AnnouncementBar text={storeSettings.announcement_text} />
       )}
@@ -159,7 +156,6 @@ export default async function Home({
         <PromoCards cards={promoBottomCards} />
         <PromoBanner />
       </main>
-      <Footer settings={storeSettings} />
     </>
   );
 }

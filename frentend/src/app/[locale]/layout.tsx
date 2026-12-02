@@ -4,10 +4,12 @@ import { NextIntlClientProvider, hasLocale } from "next-intl";
 import { getMessages, getTranslations, setRequestLocale } from "next-intl/server"; // Load locale messages explicitly
 import { notFound } from "next/navigation";
 import { routing } from "@/i18n/routing";
-import { getStorefrontInit } from "@/lib/api";
+import { getAppConfig, getStorefrontInit } from "@/lib/api";
 import AiAdvisorChat from "@/components/AiAdvisorChat";
 import CartDrawer from "@/components/CartDrawer";
 import ErrorLogger from "@/components/ErrorLogger";
+import Footer from "@/components/Footer";
+import Header from "@/components/Header";
 import StorefrontLiveSync from "@/components/StorefrontLiveSync";
 import { ToastViewport } from "@/lib/toast-context";
 import { safeJsonLd } from "@/lib/format";
@@ -108,9 +110,10 @@ export default async function LocaleLayout({
   // requests — without this a request for /en could render with Arabic
   // strings if an /ar render happened to be cached first.
   setRequestLocale(locale);
-  const [messages, init] = await Promise.all([
+  const [messages, init, appConfig] = await Promise.all([
     getMessages({ locale }),
     getStorefrontInit(),
+    getAppConfig(),
   ]);
 
   const dir = locale === "ar" ? "rtl" : "ltr";
@@ -160,7 +163,9 @@ export default async function LocaleLayout({
         <StorefrontLiveSync initialVersion={init?.version} />
         {/* Pass locale and messages explicitly so client components always match the active route locale */}
         <NextIntlClientProvider locale={locale} messages={messages}>
+          <Header />
           {children}
+          <Footer settings={appConfig.storeSettings} />
           <CartDrawer />
           <AiAdvisorChat />
           <ToastViewport />

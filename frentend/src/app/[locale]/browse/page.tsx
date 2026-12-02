@@ -1,11 +1,9 @@
 import type { Metadata } from "next";
 import { getTranslations, setRequestLocale } from "next-intl/server";
-import { getAppConfig, getBrands, getCategories, getCategorySections, getProducts } from "@/lib/api";
+import { getBrands, getCategories, getCategorySections, getProducts } from "@/lib/api";
 import { childrenOf, descendantIds, hasProducts } from "@/lib/category-tree";
 import { localizedAlternates, localizedName, localizedPath } from "@/lib/i18n-helpers";
 import BrowseInteractive from "@/components/BrowseInteractive";
-import Footer from "@/components/Footer";
-import Header from "@/components/Header";
 import { safeJsonLd } from "@/lib/format";
 
 const PAGE_SIZE = 24;
@@ -64,13 +62,12 @@ export default async function BrowsePage({
   const [{ locale }, sp] = await Promise.all([params, searchParams]);
   setRequestLocale(locale);
 
-  // Fetch shared storefront bootstrap (categories, brands, config) in ONE call
-  const [t, tNav, categories, brands, config] = await Promise.all([
+  // Fetch shared storefront bootstrap (categories, brands) in ONE call
+  const [t, tNav, categories, brands] = await Promise.all([
     getTranslations({ locale, namespace: "browse" }),
     getTranslations({ locale, namespace: "nav" }),
     getCategories(),
     getBrands(),
-    getAppConfig(),
   ]);
 
   const search = one(sp.search);
@@ -138,7 +135,6 @@ export default async function BrowsePage({
 
   return (
     <>
-      <Header />
       {itemListSchema && (
         <script
           type="application/ld+json"
@@ -171,7 +167,6 @@ export default async function BrowsePage({
           />
         </div>
       </main>
-      <Footer settings={config.storeSettings} />
     </>
   );
 }

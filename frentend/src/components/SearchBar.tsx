@@ -7,7 +7,6 @@ import { useRouter } from "@/i18n/navigation";
 import { localizedPath } from "@/lib/i18n-helpers";
 
 const RECENT_SEARCHES_KEY = "storeseco_recent_searches_v1";
-const EMPTY_KEYWORDS: string[] = [];
 
 function loadRecentSearches(): string[] {
   if (typeof window === "undefined") return [];
@@ -41,19 +40,24 @@ export default function SearchBar({ keywords = [] }: { keywords?: string[] }) {
   const [open, setOpen] = useState(false);
   const [recent, setRecent] = useState<string[]>([]);
   const [liveKeywords, setLiveKeywords] = useState<string[]>([]);
-  const recentLoadedRef = useRef(false);
   const containerRef = useRef<HTMLDivElement>(null);
 
-  const trimmedQuery = query.trim();
+  useEffect(() => {
+    setRecent(loadRecentSearches());
+  }, []);
 
   // Fast keyword suggestions from product names (text-only chips)
   useEffect(() => {
-    if (trimmedQuery.length < 2) return;
+    const trimmed = query.trim();
+    if (trimmed.length < 2) {
+      setLiveKeywords([]);
+      return;
+    }
     const controller = new AbortController();
     const timer = setTimeout(async () => {
       try {
         const res = await fetch(
-          `/api/products?search=${encodeURIComponent(trimmedQuery)}&per_page=8`,
+          `/api/products?search=${encodeURIComponent(trimmed)}&per_page=8`,
           { signal: controller.signal },
         );
         if (res.ok) {
@@ -74,7 +78,7 @@ export default function SearchBar({ keywords = [] }: { keywords?: string[] }) {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [trimmedQuery, locale]);
+  }, [query, locale]);
 
   useEffect(() => {
     const onDocClick = (e: MouseEvent) => {
@@ -99,12 +103,10 @@ export default function SearchBar({ keywords = [] }: { keywords?: string[] }) {
     return keywords.filter((k) => k.toLowerCase().includes(q)).slice(0, 8);
   }, [keywords, query]);
 
-  const activeLiveKeywords = trimmedQuery.length >= 2 ? liveKeywords : EMPTY_KEYWORDS;
-
   const combinedChips = useMemo(() => {
-    const merged = [...activeLiveKeywords, ...filteredStaticKeywords];
+    const merged = [...liveKeywords, ...filteredStaticKeywords];
     return Array.from(new Set(merged)).slice(0, 10);
-  }, [activeLiveKeywords, filteredStaticKeywords]);
+  }, [liveKeywords, filteredStaticKeywords]);
 
   function runSearch(term: string) {
     const clean = term.trim();
@@ -144,13 +146,7 @@ export default function SearchBar({ keywords = [] }: { keywords?: string[] }) {
               setQuery(e.target.value);
               setOpen(true);
             }}
-            onFocus={() => {
-              if (!recentLoadedRef.current) {
-                recentLoadedRef.current = true;
-                setRecent(loadRecentSearches());
-              }
-              setOpen(true);
-            }}
+            onFocus={() => setOpen(true)}
             placeholder={t("searchPlaceholder")}
             autoComplete="off"
             className="w-full rounded-full border border-white/15 bg-white/95 py-2.5 ps-12 pe-10 text-base text-navy-900 placeholder:text-navy-400 shadow-md shadow-black/10 outline-none transition focus:bg-white focus:ring-2 focus:ring-gold-400/90 sm:ps-11 sm:text-sm"

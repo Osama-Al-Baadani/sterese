@@ -1,4 +1,3 @@
-import { Suspense } from "react";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { Gift, Star } from "lucide-react";
@@ -6,6 +5,8 @@ import { getTranslations, setRequestLocale } from "next-intl/server";
 import { getAppConfig, getProduct, getProducts } from "@/lib/api";
 import Breadcrumbs from "@/components/Breadcrumbs";
 import FavoriteButton from "@/components/FavoriteButton";
+import Footer from "@/components/Footer";
+import Header from "@/components/Header";
 import HomeSectionProducts from "@/components/HomeSectionProducts";
 import ProductGallery from "@/components/ProductGallery";
 import ProductVariationsBox from "@/components/ProductVariationsBox";
@@ -74,33 +75,18 @@ async function getRelatedProducts(product: Product): Promise<Product[]> {
   return sameCategory.filter((p) => p.id !== product.id).slice(0, 8);
 }
 
-async function RelatedProductsSection({
-  product,
-  title,
-}: {
-  product: Product;
-  title: string;
-}) {
-  const related = await getRelatedProducts(product);
-  if (related.length === 0) return null;
-  return (
-    <section className="mt-16">
-      <h2 className="mb-6 text-xl font-extrabold text-navy-900">{title}</h2>
-      <HomeSectionProducts products={related} />
-    </section>
-  );
-}
-
 export default async function ProductPage({ params }: { params: Promise<Params> }) {
   const { id, locale } = await params;
   setRequestLocale(locale);
-  const [product, config, t, tNav] = await Promise.all([
-    getProduct(Number(id)),
+  const product = await getProduct(Number(id));
+  if (!product) notFound();
+
+  const [related, config, t, tNav] = await Promise.all([
+    getRelatedProducts(product),
     getAppConfig(),
     getTranslations({ locale, namespace: "product" }),
     getTranslations({ locale, namespace: "nav" }),
   ]);
-  if (!product) notFound();
 
   const outOfStock = product.stock_status === "outofstock";
   const rating = Number(product.average_rating);
@@ -147,6 +133,7 @@ export default async function ProductPage({ params }: { params: Promise<Params> 
 
   return (
     <>
+      <Header />
       <main className="flex-1">
         <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
           <Breadcrumbs
@@ -218,14 +205,18 @@ export default async function ProductPage({ params }: { params: Promise<Params> 
             </div>
           </div>
 
-          <Suspense fallback={null}>
-            <RelatedProductsSection product={product} title={t("related")} />
-          </Suspense>
+          {related.length > 0 && (
+            <section className="mt-16">
+              <h2 className="mb-6 text-xl font-extrabold text-navy-900">{t("related")}</h2>
+              <HomeSectionProducts products={related} />
+            </section>
+          )}
         </div>
         <RecentlyViewedSection excludeId={product.id} />
       </main>
       <TrackProductView productId={product.id} />
       <StickyMobileProductBar product={product} outOfStock={outOfStock} />
+      <Footer settings={config.storeSettings} />
 
       <script
         type="application/ld+json"

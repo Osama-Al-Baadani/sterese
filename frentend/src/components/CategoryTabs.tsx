@@ -1,7 +1,7 @@
 "use client";
 
 import Image from "next/image";
-import { memo, useMemo, useRef } from "react";
+import { useMemo, useRef } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { useLocale, useTranslations } from "next-intl";
 import { ancestorChain, buildCategoryIndex } from "@/lib/category-tree";
@@ -135,7 +135,7 @@ function TabRow({
   );
 }
 
-function CategoryTabs({
+export default function CategoryTabs({
   categories,
   selectedId,
   base,
@@ -204,5 +204,3 @@ function CategoryTabs({
     </div>
   );
 }
-
-export default memo(CategoryTabs);

@@ -1,5 +1,3 @@
-"use client";
-
 import { memo } from "react";
 import { Link } from "@/i18n/navigation";
 import { useTranslations } from "next-intl";
@@ -101,7 +99,6 @@ function ProductCard({ product, locale }: { product: Product; locale: string }) 
 
         <Link
           href={`/product/${product.id}`}
-          prefetch={false}
           className="line-clamp-2 min-h-[2.3rem] text-[13px] font-bold leading-snug text-navy-900 transition-colors group-hover:text-brand-700"
         >
           {name}

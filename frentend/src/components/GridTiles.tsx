@@ -3,9 +3,7 @@
 import Image from "next/image";
 import { Link } from "@/i18n/navigation";
 import {
-  useCallback,
   useEffect,
-  useMemo,
   useRef,
   useState,
   type MouseEvent as ReactMouseEvent,
@@ -14,8 +12,19 @@ import {
 import type { Banner } from "@/lib/types";
 import { linkHref } from "@/lib/types";
 
-const GAP_REM = 1; // matches the track's gap-4
-
+/**
+ * `visibleSlots` tiles that rotate through however many banners the admin
+ * uploads. Used for both the grid_tile (3 slots) and grid_stack (2 slots)
+ * groups in GridHero.
+ *
+ * `manualControls` (grid_tile only) renders a real sliding filmstrip: all
+ * `visibleSlots` tiles move together as one strip, shifting over by one
+ * whole tile-width to reveal the next banner at the trailing edge — not
+ * each tile independently swapping its own content in place. Hover-only
+ * prev/next arrows step it manually, as does dragging with the mouse or
+ * swiping with a finger; it also auto-advances every 5s regardless. grid_stack
+ * keeps the simpler per-slot fade/slide-in it already had.
+ */
 export default function GridTiles({
   banners,
   visibleSlots,
@@ -30,55 +39,22 @@ export default function GridTiles({
   if (manualControls) {
     return <Filmstrip banners={banners} visibleSlots={visibleSlots} className={className} />;
   }
-  return <StaticRotatingTiles banners={banners} visibleSlots={visibleSlots} className={className} />;
-}
 
-function StaticRotatingTiles({
-  banners,
-  visibleSlots,
-  className,
-}: {
-  banners: Banner[];
-  visibleSlots: number;
-  className: string;
-}) {
   const [offset, setOffset] = useState(0);
-  const containerRef = useRef<HTMLDivElement>(null);
-  const isVisibleRef = useRef(true);
-
-  useEffect(() => {
-    const el = containerRef.current;
-    if (!el || typeof IntersectionObserver === "undefined") return;
-    const obs = new IntersectionObserver(
-      ([entry]) => {
-        isVisibleRef.current = Boolean(entry?.isIntersecting);
-      },
-      { threshold: 0.05 },
-    );
-    obs.observe(el);
-    return () => obs.disconnect();
-  }, []);
 
   useEffect(() => {
     if (banners.length <= visibleSlots) return;
-    const id = setInterval(() => {
-      if (!document.hidden && isVisibleRef.current) {
-        setOffset((o) => (o + 1) % banners.length);
-      }
-    }, 5000);
+    const id = setInterval(() => setOffset((o) => (o + 1) % banners.length), 5000);
     return () => clearInterval(id);
   }, [banners.length, visibleSlots]);
 
-  const slots = Array.from(
-    { length: Math.min(visibleSlots, banners.length) },
-    (_, i) => banners[(offset + i) % banners.length],
-  );
+  const slots = Array.from({ length: Math.min(visibleSlots, banners.length) }, (_, i) => banners[(offset + i) % banners.length]);
 
   return (
-    <div ref={containerRef} className={className}>
+    <div className={className}>
       {slots.map((b, i) => (
         <Link
-          key={i}
+          key={`${b.id}-${i}`}
           href={linkHref(b.link_type, b.link_value)}
           className="relative block h-52 overflow-hidden rounded-2xl bg-navy-900/[0.03] sm:h-full"
         >
@@ -89,123 +65,74 @@ function StaticRotatingTiles({
   );
 }
 
-function Filmstrip({
-  banners,
-  visibleSlots,
-  className,
-}: {
-  banners: Banner[];
-  visibleSlots: number;
-  className: string;
-}) {
+const GAP_REM = 1; // matches the track's gap-4
+
+function Filmstrip({ banners, visibleSlots, className }: { banners: Banner[]; visibleSlots: number; className: string }) {
   const n = banners.length;
   const canSlide = n > visibleSlots;
 
-  const extended = useMemo(
-    () => (canSlide ? [...banners.slice(-visibleSlots), ...banners, ...banners.slice(0, visibleSlots)] : banners),
-    [banners, canSlide, visibleSlots],
-  );
+  const extended = canSlide ? [...banners.slice(-visibleSlots), ...banners, ...banners.slice(0, visibleSlots)] : banners;
 
-  const layoutKey = `${n}-${visibleSlots}`;
-  const [syncedKey, setSyncedKey] = useState(layoutKey);
   const [index, setIndex] = useState(canSlide ? visibleSlots : 0);
   const [animate, setAnimate] = useState(true);
-
-  if (layoutKey !== syncedKey) {
-    setSyncedKey(layoutKey);
-    setIndex(canSlide ? visibleSlots : 0);
-    setAnimate(false);
-  }
-
-  const containerRef = useRef<HTMLDivElement>(null);
-  const trackRef = useRef<HTMLDivElement>(null);
+  const [dragPx, setDragPx] = useState(0);
   const resetTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const isVisibleRef = useRef(true);
+  const trackRef = useRef<HTMLDivElement>(null);
   const isDragging = useRef(false);
   const wasDragged = useRef(false);
   const dragStartX = useRef(0);
-  const dragPxRef = useRef(0);
-
-  const transformFor = useCallback(
-    (idx: number, dragPx = 0) =>
-      `translateX(calc(${-idx} * (100% + ${GAP_REM}rem) / ${visibleSlots} + ${dragPx}px))`,
-    [visibleSlots],
-  );
 
   useEffect(() => {
-    const el = containerRef.current;
-    if (!el || typeof IntersectionObserver === "undefined") return;
-    const obs = new IntersectionObserver(
-      ([entry]) => {
-        isVisibleRef.current = Boolean(entry?.isIntersecting);
-      },
-      { threshold: 0.05 },
-    );
-    obs.observe(el);
-    return () => obs.disconnect();
-  }, []);
+    setIndex(canSlide ? visibleSlots : 0);
+    setAnimate(false);
+    const raf = requestAnimationFrame(() => setAnimate(true));
+    return () => cancelAnimationFrame(raf);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [n, visibleSlots]);
 
-  const step = useCallback(
-    (dir: 1 | -1) => {
-      if (!canSlide) return;
-      setAnimate(true);
-      setIndex((i) => i + dir);
-    },
-    [canSlide],
-  );
+  const step = (dir: 1 | -1) => {
+    if (!canSlide) return;
+    setAnimate(true);
+    setIndex((i) => i + dir);
+  };
 
   useEffect(() => {
     if (!canSlide) return;
     const id = setInterval(() => {
-      if (!isDragging.current && !document.hidden && isVisibleRef.current) {
-        step(1);
-      }
+      if (!isDragging.current) step(1);
     }, 5000);
     return () => clearInterval(id);
-  }, [canSlide, step]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [canSlide]);
 
   const handlePointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (!canSlide) return;
     isDragging.current = true;
     wasDragged.current = false;
     dragStartX.current = e.clientX;
-    dragPxRef.current = 0;
-    if (trackRef.current) {
-      trackRef.current.style.transition = "none";
-    }
+    setAnimate(false);
     e.currentTarget.setPointerCapture(e.pointerId);
   };
 
-  // Update DOM transform directly during pointer drag — zero React re-renders per pixel.
   const handlePointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (!isDragging.current) return;
-    const dx = e.clientX - dragStartX.current;
-    dragPxRef.current = dx;
-    if (trackRef.current) {
-      trackRef.current.style.transform = transformFor(index, dx);
-    }
+    setDragPx(e.clientX - dragStartX.current);
   };
 
   const endDrag = () => {
     if (!isDragging.current) return;
     isDragging.current = false;
-    const dx = dragPxRef.current;
-    dragPxRef.current = 0;
-    wasDragged.current = Math.abs(dx) > 10;
-
+    // Net displacement at release, not "ever moved mid-gesture" — a click
+    // naturally wiggles a few px between press and release, and judging by
+    // that alone was swallowing ordinary clicks (never reaching the link).
+    wasDragged.current = Math.abs(dragPx) > 10;
     const containerWidth = trackRef.current?.parentElement?.offsetWidth ?? 0;
     const threshold = (containerWidth / visibleSlots) * 0.2;
-
-    if (trackRef.current) {
-      trackRef.current.style.transition = "transform 420ms ease-out";
+    setAnimate(true);
+    if (canSlide && Math.abs(dragPx) > threshold) {
+      setIndex((i) => i + (dragPx < 0 ? 1 : -1));
     }
-
-    if (canSlide && Math.abs(dx) > threshold) {
-      setAnimate(true);
-      setIndex((i) => i + (dx < 0 ? 1 : -1));
-    } else if (trackRef.current) {
-      trackRef.current.style.transform = transformFor(index, 0);
-    }
+    setDragPx(0);
   };
 
   const handleClickCapture = (e: ReactMouseEvent) => {
@@ -216,7 +143,9 @@ function Filmstrip({
     }
   };
 
-  // Seamless infinite loop wrap after sliding into cloned edges
+  // Seamless infinite loop: once the strip has slid past the real banners
+  // into the cloned lead-in/lead-out tiles, snap back to the equivalent
+  // real position with the transition off, one frame after it lands.
   useEffect(() => {
     if (!canSlide) return;
     if (index >= visibleSlots + n) {
@@ -245,14 +174,14 @@ function Filmstrip({
   const itemWidth = `calc((100% - ${(visibleSlots - 1) * GAP_REM}rem) / ${visibleSlots})`;
 
   return (
-    <div ref={containerRef} className={`group relative h-52 overflow-hidden sm:h-full ${className}`}>
+    <div className={`group relative h-52 overflow-hidden sm:h-full ${className}`}>
       <div
         ref={trackRef}
         dir="ltr"
         className={`flex h-full touch-pan-y ${canSlide ? "cursor-grab active:cursor-grabbing" : ""}`}
         style={{
           gap: `${GAP_REM}rem`,
-          transform: transformFor(index, 0),
+          transform: `translateX(calc(${-index} * (100% + ${GAP_REM}rem) / ${visibleSlots} + ${dragPx}px))`,
           transition: animate ? "transform 420ms ease-out" : "none",
         }}
         onPointerDown={handlePointerDown}

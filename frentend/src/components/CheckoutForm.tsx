@@ -3,7 +3,7 @@
 import dynamic from "next/dynamic";
 import { useLocale, useTranslations } from "next-intl"; // Read active locale to send to /api/checkout
 import { Link, useRouter } from "@/i18n/navigation"; // Locale-aware router so COD confirmation keeps /en
-import { memo, useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AlertTriangle, Banknote, CheckCircle2, CreditCard, Loader2, MapPin, Navigation, Tag } from "lucide-react";
 import { trackEvent } from "@/lib/analytics";
 import { useAuthStore } from "@/lib/auth-context";
@@ -77,30 +77,22 @@ export default function CheckoutForm({
     });
   }, [items, subtotal]);
 
-  // Uncontrolled input refs so typing in name/email/notes/phone triggers ZERO
-  // re-renders of this 660-line checkout form on every keystroke.
-  const nameRef = useRef<HTMLInputElement>(null);
-  const phoneRef = useRef<HTMLInputElement>(null);
-  const emailRef = useRef<HTMLInputElement>(null);
-  const notesRef = useRef<HTMLTextAreaElement>(null);
-  const phoneDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const [eligibilityPhone, setEligibilityPhone] = useState("");
+  const [name, setName] = useState("");
+  const [phone, setPhone] = useState("");
+  const [email, setEmail] = useState("");
+  const [notes, setNotes] = useState("");
 
-  // Prefills once the logged-in customer's info is available (after client hydration)
+  // Prefills once the logged-in customer's info is available (after the
+  // hydration-safe load in AuthProvider) — the fields start empty so this
+  // never diverges from the server-rendered (logged-out) markup.
   useEffect(() => {
     if (!customer) return;
-    if (nameRef.current && !nameRef.current.value) {
-      nameRef.current.value = [customer.firstName, customer.lastName].filter(Boolean).join(" ");
-    }
-    if (phoneRef.current && !phoneRef.current.value) {
-      phoneRef.current.value = customer.phone;
-    }
-    if (emailRef.current && !emailRef.current.value) {
-      emailRef.current.value = customer.email;
-    }
-    queueMicrotask(() => {
-      setEligibilityPhone((prev) => prev || customer.phone);
-    });
+    // A real reaction to the customer becoming known post-hydration, not a
+    // render loop — each setter is a no-op once the field already has text.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setName((prev) => prev || [customer.firstName, customer.lastName].filter(Boolean).join(" "));
+    setPhone((prev) => prev || customer.phone);
+    setEmail((prev) => prev || customer.email);
   }, [customer]);
 
   const [savedAddresses, setSavedAddresses] = useState<CustomerAddress[]>([]);
@@ -109,28 +101,22 @@ export default function CheckoutForm({
   const [location, setLocation] = useState<LocationPickResult | null>(null);
   const [showPicker, setShowPicker] = useState(false);
 
-  // Read the location already chosen in the header asynchronously after hydration
+  // Read the location already chosen in the header so we can prefill checkout
+  // without forcing the customer to pick on the map a second time.
   useEffect(() => {
-    let cancelled = false;
-    queueMicrotask(() => {
-      if (cancelled) return;
-      try {
-        const raw = localStorage.getItem(HEADER_LOCATION_KEY);
-        if (raw) {
-          const parsed = JSON.parse(raw) as LocationPickResult;
-          if (parsed && typeof parsed.lat === "number" && typeof parsed.lng === "number") {
-            setHeaderLocation(parsed);
-            setLocation((prev) => prev ?? parsed);
-            setSelectedSource((prev) => prev ?? "header");
-          }
+    try {
+      const raw = localStorage.getItem(HEADER_LOCATION_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as LocationPickResult;
+        if (parsed && typeof parsed.lat === "number" && typeof parsed.lng === "number") {
+          setHeaderLocation(parsed);
+          setLocation((prev) => prev ?? parsed);
+          setSelectedSource((prev) => prev ?? "header");
         }
-      } catch {
-        // ignore malformed header location
       }
-    });
-    return () => {
-      cancelled = true;
-    };
+    } catch {
+      // ignore malformed header location
+    }
   }, []);
 
   // Load customer's saved addresses and auto-select the default (or first) one.
@@ -161,43 +147,37 @@ export default function CheckoutForm({
 
   const [paymentMethod, setPaymentMethod] = useState<"card" | "cod">("card");
 
+  // Mirrors Order::qualifiesForFirstOrdersFreeDelivery on the backend, just
+  // for display — the server always recomputes the real fee at order time
+  // regardless of what this shows. null = not checked yet (too-short phone,
+  // or the request hasn't resolved) → falls back to the normal fee below.
   const [freeFirstOrders, setFreeFirstOrders] = useState<boolean | null>(null);
   useEffect(() => {
-    const digits = eligibilityPhone.replace(/\D/g, "");
-    if (digits.length < 9) {
-      queueMicrotask(() => setFreeFirstOrders(null));
-      return;
-    }
-    let cancelled = false;
-    fetch(`/api/delivery-eligibility?phone=${encodeURIComponent(eligibilityPhone)}`)
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (!cancelled) setFreeFirstOrders(data?.eligible ?? null);
-      })
-      .catch(() => {
-        if (!cancelled) setFreeFirstOrders(null);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [eligibilityPhone]);
+    const digits = phone.replace(/\D/g, "");
+    const timer = setTimeout(() => {
+      if (digits.length < 9) {
+        setFreeFirstOrders(null);
+        return;
+      }
+      fetch(`/api/delivery-eligibility?phone=${encodeURIComponent(phone)}`)
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data) => setFreeFirstOrders(data?.eligible ?? null))
+        .catch(() => setFreeFirstOrders(null));
+    }, 400);
+    return () => clearTimeout(timer);
+  }, [phone]);
 
-  useEffect(() => {
-    return () => {
-      if (phoneDebounceRef.current) clearTimeout(phoneDebounceRef.current);
-    };
-  }, []);
-
+  const [couponInput, setCouponInput] = useState("");
   const [coupon, setCoupon] = useState<CouponValidation | null>(null);
   const [couponError, setCouponError] = useState<string | null>(null);
   const [checkingCoupon, setCheckingCoupon] = useState(false);
+  // Fingerprint of the cart at the moment the coupon was applied — the
+  // server always recomputes the real discount at order time regardless,
+  // but showing a discount amount that no longer matches the cart (item
+  // added/removed/qty changed after applying) is confusing right at the
+  // moment the customer is about to pay. Re-check below whenever it drifts.
   const [couponCartKey, setCouponCartKey] = useState<string | null>(null);
   const cartKey = items.map((i) => `${i.product.id}:${i.quantity}`).join(",");
-
-  // Derive coupon invalidation directly instead of calling setState inside a useEffect
-  const couponInvalidated = Boolean(coupon && couponCartKey !== null && cartKey !== couponCartKey);
-  const activeCoupon = couponInvalidated ? null : coupon;
-  const visibleCouponError = couponInvalidated ? t("couponCartChanged") : couponError;
 
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -211,47 +191,58 @@ export default function CheckoutForm({
     freeShippingThreshold: storeSettings.free_shipping_threshold,
     freeFirstOrders: freeFirstOrders ?? undefined,
   });
+  // A shared location inside the branch's radius overrides the normal
+  // city/zone-based fee — it's a more specific, usually cheaper rate. The
+  // first-orders perk still wins over that too, same priority as the server.
   const nearBranchFee = nearBranchFeeFor(storeSettings.free_delivery_near_branch, coords, subtotal);
   const deliveryFee = freeFirstOrders ? 0 : nearBranchFee ?? zoneFee;
   const isNearBranch = nearBranchFee !== null;
 
   const codFee = paymentMethod === "cod" && storeSettings.cod.fee_enabled ? storeSettings.cod.fee_amount : 0;
-  const discount = activeCoupon?.discount_amount ?? 0;
-  const effectiveDelivery = activeCoupon?.free_shipping ? 0 : deliveryFee;
+  const discount = coupon?.discount_amount ?? 0;
+  const effectiveDelivery = coupon?.free_shipping ? 0 : deliveryFee;
   const total = Math.max(0, subtotal + effectiveDelivery + codFee - discount);
 
   const belowMinimum = storeSettings.min_order_value > 0 && subtotal < storeSettings.min_order_value;
   const hasUnavailable = unavailableIds.length > 0;
   const hasPriceChanges = !hasUnavailable && Object.keys(changes).length > 0;
 
-  const applyCoupon = useCallback(
-    async (rawCode: string) => {
-      const code = rawCode.trim();
-      if (!code) return;
-      setCheckingCoupon(true);
-      setCouponError(null);
-      try {
-        const productIds = items.map((i) => i.product.id).join(",");
-        const res = await fetch(
-          `/api/coupons/validate?code=${encodeURIComponent(code)}&subtotal=${subtotal}&product_ids=${productIds}`,
-        );
-        const data = await res.json();
-        if (!res.ok) {
-          setCouponError(data.message ?? t("couponInvalid"));
-          setCoupon(null);
-          setCouponCartKey(null);
-          return;
-        }
-        setCoupon(data);
-        setCouponCartKey(cartKey);
-      } catch {
-        setCouponError(t("couponFailed"));
-      } finally {
-        setCheckingCoupon(false);
+  // Cart changed after the coupon was applied (qty edited, item added or
+  // removed) — the shown discount no longer reflects what the server would
+  // actually recompute, so clear it and ask the customer to reapply.
+  useEffect(() => {
+    if (coupon && couponCartKey !== null && cartKey !== couponCartKey) {
+      setCoupon(null);
+      setCouponCartKey(null);
+      setCouponError(t("couponCartChanged"));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cartKey]);
+
+  async function applyCoupon() {
+    if (!couponInput.trim()) return;
+    setCheckingCoupon(true);
+    setCouponError(null);
+    try {
+      const productIds = items.map((i) => i.product.id).join(",");
+      const res = await fetch(
+        `/api/coupons/validate?code=${encodeURIComponent(couponInput.trim())}&subtotal=${subtotal}&product_ids=${productIds}`,
+      );
+      const data = await res.json();
+      if (!res.ok) {
+        setCouponError(data.message ?? t("couponInvalid"));
+        setCoupon(null);
+        setCouponCartKey(null);
+        return;
       }
-    },
-    [cartKey, items, subtotal, t],
-  );
+      setCoupon(data);
+      setCouponCartKey(cartKey);
+    } catch {
+      setCouponError(t("couponFailed"));
+    } finally {
+      setCheckingCoupon(false);
+    }
+  }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -260,11 +251,6 @@ export default function CheckoutForm({
       setSubmitError(t("selectLocation"));
       return;
     }
-    const name = nameRef.current?.value.trim() ?? "";
-    const phone = phoneRef.current?.value.trim() ?? "";
-    const email = emailRef.current?.value.trim() ?? "";
-    const notes = notesRef.current?.value.trim() ?? "";
-
     setSubmitting(true);
     setSubmitError(null);
 
@@ -390,25 +376,20 @@ export default function CheckoutForm({
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <Field label={t("fullName")} required>
               <input
-                ref={nameRef}
                 required
-                defaultValue=""
+                value={name}
+                onChange={(e) => setName(e.target.value)}
                 className="input"
                 placeholder={t("fullNamePlaceholder")}
               />
             </Field>
             <Field label={t("phone")} required>
               <input
-                ref={phoneRef}
                 required
                 type="tel"
                 dir="ltr"
-                defaultValue=""
-                onChange={(e) => {
-                  const val = e.target.value;
-                  if (phoneDebounceRef.current) clearTimeout(phoneDebounceRef.current);
-                  phoneDebounceRef.current = setTimeout(() => setEligibilityPhone(val), 400);
-                }}
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
                 className="input text-start"
                 placeholder="05xxxxxxxx"
               />
@@ -417,10 +398,10 @@ export default function CheckoutForm({
 
           <Field label={t("email")}>
             <input
-              ref={emailRef}
               type="email"
               dir="ltr"
-              defaultValue=""
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
               className="input text-start"
               placeholder="example@email.com"
             />
@@ -525,9 +506,9 @@ export default function CheckoutForm({
 
           <Field label={t("notes")}>
             <textarea
-              ref={notesRef}
               rows={2}
-              defaultValue=""
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
               className="input resize-none"
               placeholder={t("notesPlaceholder")}
             />
@@ -567,18 +548,27 @@ export default function CheckoutForm({
         <div className="h-fit space-y-4 rounded-2xl border border-navy-900/8 p-5">
           <h2 className="text-base font-bold text-navy-900">{t("summary")}</h2>
 
-          <CouponBox
-            placeholder={t("couponCode")}
-            applyLabel={t("applyCoupon")}
-            checking={checkingCoupon}
-            onApply={applyCoupon}
-          />
-          {visibleCouponError && <p className="text-xs text-rose-600">{visibleCouponError}</p>}
-          {activeCoupon && (
-            <p className="text-xs font-semibold text-brand-700">
-              {t("couponApplied", { code: activeCoupon.code })}
-            </p>
-          )}
+          <div className="flex gap-2">
+            <div className="relative flex-1">
+              <Tag className="pointer-events-none absolute top-1/2 start-3 h-4 w-4 -translate-y-1/2 text-navy-300" aria-hidden />
+              <input
+                value={couponInput}
+                onChange={(e) => setCouponInput(e.target.value)}
+                placeholder={t("couponCode")}
+                className="input ps-9"
+              />
+            </div>
+            <button
+              type="button"
+              onClick={applyCoupon}
+              disabled={checkingCoupon}
+              className="shrink-0 rounded-xl bg-navy-900 px-4 text-sm font-bold text-white transition hover:bg-navy-700 disabled:opacity-60"
+            >
+              {checkingCoupon ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : t("applyCoupon")}
+            </button>
+          </div>
+          {couponError && <p className="text-xs text-rose-600">{couponError}</p>}
+          {coupon && <p className="text-xs font-semibold text-brand-700">{t("couponApplied", { code: coupon.code })}</p>}
 
           <div className="space-y-2 border-t border-navy-900/10 pt-4 text-sm">
             <Row label={t("subtotal")} value={<SarPrice amount={subtotal} />} />
@@ -619,53 +609,7 @@ export default function CheckoutForm({
   );
 }
 
-const CouponBox = memo(function CouponBox({
-  placeholder,
-  applyLabel,
-  checking,
-  onApply,
-}: {
-  placeholder: string;
-  applyLabel: string;
-  checking: boolean;
-  onApply: (code: string) => void;
-}) {
-  const [code, setCode] = useState("");
-  return (
-    <div className="flex gap-2">
-      <div className="relative flex-1">
-        <Tag
-          className="pointer-events-none absolute top-1/2 start-3 h-4 w-4 -translate-y-1/2 text-navy-300"
-          aria-hidden
-        />
-        <input
-          value={code}
-          onChange={(e) => setCode(e.target.value)}
-          placeholder={placeholder}
-          className="input ps-9"
-        />
-      </div>
-      <button
-        type="button"
-        onClick={() => onApply(code)}
-        disabled={checking}
-        className="shrink-0 rounded-xl bg-navy-900 px-4 text-sm font-bold text-white transition hover:bg-navy-700 disabled:opacity-60"
-      >
-        {checking ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : applyLabel}
-      </button>
-    </div>
-  );
-});
-
-const Field = memo(function Field({
-  label,
-  required,
-  children,
-}: {
-  label: string;
-  required?: boolean;
-  children: React.ReactNode;
-}) {
+function Field({ label, required, children }: { label: string; required?: boolean; children: React.ReactNode }) {
   return (
     <label className="block">
       <span className="mb-1.5 block text-sm font-bold text-navy-900">
@@ -674,26 +618,18 @@ const Field = memo(function Field({
       {children}
     </label>
   );
-});
+}
 
-const Row = memo(function Row({
-  label,
-  value,
-  highlight,
-}: {
-  label: string;
-  value: React.ReactNode;
-  highlight?: boolean;
-}) {
+function Row({ label, value, highlight }: { label: string; value: React.ReactNode; highlight?: boolean }) {
   return (
     <div className="flex items-center justify-between">
       <span className="text-navy-500">{label}</span>
       <span className={highlight ? "font-semibold text-brand-700" : "font-semibold text-navy-900"}>{value}</span>
     </div>
   );
-});
+}
 
-const PaymentOption = memo(function PaymentOption({
+function PaymentOption({
   label,
   description,
   Icon,
@@ -723,4 +659,4 @@ const PaymentOption = memo(function PaymentOption({
       </span>
     </button>
   );
-});
+}

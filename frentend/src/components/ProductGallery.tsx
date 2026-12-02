@@ -18,15 +18,8 @@ export default function ProductGallery({
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [zoomed, setZoomed] = useState(false);
   const touchStartX = useRef<number | null>(null);
-  const hoverTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const current = images[active];
   const count = images.length;
-
-  useEffect(() => {
-    return () => {
-      if (hoverTimerRef.current) clearTimeout(hoverTimerRef.current);
-    };
-  }, []);
 
   useEffect(() => {
     if (!lightboxOpen) return;
@@ -80,7 +73,6 @@ export default function ProductGallery({
                   alt={isActive ? name : ""}
                   fill
                   priority={i === 0}
-                  decoding={i === 0 ? "sync" : "async"}
                   loading={i === 0 ? undefined : "eager"}
                   sizes="(min-width: 1024px) 40vw, 90vw"
                   className={`cursor-zoom-in object-cover transition-all duration-200 group-hover:scale-[1.03] ${
@@ -144,18 +136,8 @@ export default function ProductGallery({
               <button
                 key={`${img.src}-${i}`}
                 type="button"
-                onMouseEnter={() => {
-                  if (i === active) return;
-                  if (hoverTimerRef.current) clearTimeout(hoverTimerRef.current);
-                  hoverTimerRef.current = setTimeout(() => setActive(i), 75);
-                }}
-                onMouseLeave={() => {
-                  if (hoverTimerRef.current) clearTimeout(hoverTimerRef.current);
-                }}
-                onClick={() => {
-                  if (hoverTimerRef.current) clearTimeout(hoverTimerRef.current);
-                  if (i !== active) setActive(i);
-                }}
+                onMouseEnter={() => setActive(i)}
+                onClick={() => setActive(i)}
                 className={`relative h-16 w-16 shrink-0 overflow-hidden rounded-xl border-2 bg-white transition-all duration-200 sm:h-20 sm:w-20 ${
                   i === active
                     ? "border-brand-600 shadow-md shadow-brand-600/20 ring-2 ring-brand-500/20"

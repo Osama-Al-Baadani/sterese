@@ -1,12 +1,12 @@
 "use client";
 
-import { memo } from "react";
+import { useSearchParams } from "next/navigation";
 import { useTranslations } from "next-intl";
 import { useRouter } from "@/i18n/navigation";
 
 const SORT_VALUES = ["popularity-desc", "date-desc", "price-asc", "price-desc"] as const;
 
-function SortSelect({
+export default function SortSelect({
   current,
   onSortChange,
 }: {
@@ -15,15 +15,14 @@ function SortSelect({
 }) {
   const t = useTranslations("browse");
   const router = useRouter();
+  const searchParams = useSearchParams();
 
   function handleChange(value: string) {
     if (onSortChange) {
       onSortChange(value);
       return;
     }
-    const params = new URLSearchParams(
-      typeof window !== "undefined" ? window.location.search : "",
-    );
+    const params = new URLSearchParams(searchParams.toString());
     if (value === "popularity-desc") {
       params.delete("sort");
     } else {
@@ -51,5 +50,3 @@ function SortSelect({
     </label>
   );
 }
-
-export default memo(SortSelect);

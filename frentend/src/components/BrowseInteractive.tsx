@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import { Loader2, PackageSearch, X } from "lucide-react";
 import { Link } from "@/i18n/navigation";
@@ -107,31 +107,6 @@ export default function BrowseInteractive({
   );
   const [fetching, setFetching] = useState(false);
   const requestSeq = useRef(0);
-
-  // Sync smoothly when server route props change (e.g., clicking top nav links
-  // while already on /browse) without unmounting/remounting the entire tree.
-  const routeKey = [
-    initialState.search ?? "",
-    initialState.category ?? "",
-    initialState.brand ?? "",
-    initialState.tag ?? "",
-    initialState.sort,
-    initialState.minPrice ?? "",
-    initialState.maxPrice ?? "",
-    initialState.inStock ? "1" : "0",
-    initialState.page,
-  ].join("|");
-  const [syncedRouteKey, setSyncedRouteKey] = useState(routeKey);
-
-  if (routeKey !== syncedRouteKey) {
-    setSyncedRouteKey(routeKey);
-    setState(initialState);
-    setSelectedId(initialSelectedId);
-    setProducts(initialProducts);
-    setHasMore(initialHasMore);
-    setGroupedSections(initialGroupedSections ?? []);
-    setFetching(false);
-  }
 
   const shouldShowGrouped = useCallback(
     (catId: number | null, s: BrowseState) => {
@@ -243,8 +218,7 @@ export default function BrowseInteractive({
 
   // Live refresh active browse results automatically when admin updates products/categories
   useEffect(() => {
-    const onStorefrontUpdated = async (e: Event) => {
-      e.preventDefault();
+    const onStorefrontUpdated = async () => {
       flatCache.clear();
       groupedCache.clear();
       inflightFlat.clear();
@@ -345,30 +319,15 @@ export default function BrowseInteractive({
     return () => window.removeEventListener("popstate", onPopState);
   }, [applyNavigationState, categories]);
 
-  const runFilterUpdate = useCallback(
-    (next: BrowseState) => {
-      void applyNavigationState(selectedId, next, "replace");
-    },
-    [applyNavigationState, selectedId],
-  );
+  function runFilterUpdate(next: BrowseState) {
+    void applyNavigationState(selectedId, next, "replace");
+  }
 
-  const handleSelectCategory = useCallback(
-    (catId: number | null) => {
-      if (catId === selectedId) return;
-      const next = stateForCategory(catId, state);
-      void applyNavigationState(catId, next, "push");
-    },
-    [applyNavigationState, selectedId, state, stateForCategory],
-  );
-
-  const tabsBase = useMemo(
-    () => ({
-      brand: state.brand,
-      sort: state.sort !== "popularity-desc" ? state.sort : undefined,
-      in_stock: state.inStock ? "1" : undefined,
-    }),
-    [state.brand, state.sort, state.inStock],
-  );
+  function handleSelectCategory(catId: number | null) {
+    if (catId === selectedId) return;
+    const next = stateForCategory(catId, state);
+    void applyNavigationState(catId, next, "push");
+  }
 
   const activeCategory = selectedId ? categories.find((c) => c.id === selectedId) : null;
   const activeCategoryName = activeCategory ? localizedName(activeCategory, locale) : null;
@@ -388,51 +347,36 @@ export default function BrowseInteractive({
     (state.minPrice || state.maxPrice ? 1 : 0) +
     (state.inStock ? 1 : 0);
 
-  const chips = useMemo(() => {
-    const list: { key: "search" | "brand" | "price" | "in_stock"; label: string }[] = [];
-    if (state.search) {
-      list.push({ key: "search", label: `"${state.search}"` });
-    }
-    if (state.brand) {
-      const bObj = brands.find((b) => b.slug === state.brand);
-      list.push({ key: "brand", label: bObj ? localizedName(bObj, locale) : state.brand });
-    }
-    if (state.minPrice || state.maxPrice) {
-      list.push({ key: "price", label: `${state.minPrice || "0"} - ${state.maxPrice || "∞"}` });
-    }
-    if (state.inStock) {
-      list.push({ key: "in_stock", label: t("inStockOnly") });
-    }
-    return list;
-  }, [brands, locale, state.brand, state.inStock, state.maxPrice, state.minPrice, state.search, t]);
-
-  const removeChip = useCallback(
-    (key: "search" | "brand" | "price" | "in_stock") => {
-      if (key === "search") runFilterUpdate({ ...state, search: undefined, page: 1 });
-      else if (key === "brand") runFilterUpdate({ ...state, brand: undefined, page: 1 });
-      else if (key === "price") runFilterUpdate({ ...state, minPrice: undefined, maxPrice: undefined, page: 1 });
-      else runFilterUpdate({ ...state, inStock: false, page: 1 });
-    },
-    [runFilterUpdate, state],
-  );
-
-  const handleSortChange = useCallback(
-    (sort: string) => runFilterUpdate({ ...state, sort, page: 1 }),
-    [runFilterUpdate, state],
-  );
-
-  const loadMoreKey = [
-    state.search ?? "",
-    state.categoryFilter ?? "",
-    state.brand ?? "",
-    state.tag ?? "",
-    orderby,
-    order,
-    state.minPrice ?? "",
-    state.maxPrice ?? "",
-    state.inStock ? "1" : "0",
-    products[0]?.id ?? "empty",
-  ].join("|");
+  const chips: { key: string; label: string; onRemove: () => void }[] = [];
+  if (state.search) {
+    chips.push({
+      key: "search",
+      label: `"${state.search}"`,
+      onRemove: () => runFilterUpdate({ ...state, search: undefined, page: 1 }),
+    });
+  }
+  if (state.brand) {
+    const bObj = brands.find((b) => b.slug === state.brand);
+    chips.push({
+      key: "brand",
+      label: bObj ? localizedName(bObj, locale) : state.brand,
+      onRemove: () => runFilterUpdate({ ...state, brand: undefined, page: 1 }),
+    });
+  }
+  if (state.minPrice || state.maxPrice) {
+    chips.push({
+      key: "price",
+      label: `${state.minPrice || "0"} - ${state.maxPrice || "∞"}`,
+      onRemove: () => runFilterUpdate({ ...state, minPrice: undefined, maxPrice: undefined, page: 1 }),
+    });
+  }
+  if (state.inStock) {
+    chips.push({
+      key: "in_stock",
+      label: t("inStockOnly"),
+      onRemove: () => runFilterUpdate({ ...state, inStock: false, page: 1 }),
+    });
+  }
 
   if (isGrouped) {
     const visibleSections = groupedSections.filter((s) => s.products.length > 0);
@@ -453,7 +397,11 @@ export default function BrowseInteractive({
         <CategoryTabs
           categories={categories}
           selectedId={selectedId}
-          base={tabsBase}
+          base={{
+            brand: state.brand,
+            sort: state.sort !== "popularity-desc" ? state.sort : undefined,
+            in_stock: state.inStock ? "1" : undefined,
+          }}
           onSelectCategory={handleSelectCategory}
           onHoverCategory={handleHoverCategory}
         />
@@ -534,7 +482,10 @@ export default function BrowseInteractive({
               })
             }
           />
-          <SortSelect current={state.sort} onSortChange={handleSortChange} />
+          <SortSelect
+            current={state.sort}
+            onSortChange={(sort) => runFilterUpdate({ ...state, sort, page: 1 })}
+          />
         </div>
       </div>
 
@@ -575,7 +526,7 @@ export default function BrowseInteractive({
                 <button
                   key={c.key}
                   type="button"
-                  onClick={() => removeChip(c.key)}
+                  onClick={c.onRemove}
                   className="inline-flex items-center gap-1.5 rounded-full border border-brand-500/25 bg-brand-50 px-3 py-1 text-xs font-bold text-brand-800 transition hover:border-rose-300 hover:bg-rose-50 hover:text-rose-700"
                 >
                   <span>{c.label}</span>
@@ -608,7 +559,11 @@ export default function BrowseInteractive({
           <CategoryTabs
             categories={categories}
             selectedId={selectedId}
-            base={tabsBase}
+            base={{
+              brand: state.brand,
+              sort: state.sort !== "popularity-desc" ? state.sort : undefined,
+              in_stock: state.inStock ? "1" : undefined,
+            }}
             onSelectCategory={handleSelectCategory}
             onHoverCategory={handleHoverCategory}
           />
@@ -626,7 +581,18 @@ export default function BrowseInteractive({
               </div>
             ) : (
               <LoadMoreProducts
-                filterKey={loadMoreKey}
+                key={[
+                  state.search,
+                  state.categoryFilter,
+                  state.brand,
+                  state.tag,
+                  orderby,
+                  order,
+                  state.minPrice,
+                  state.maxPrice,
+                  state.inStock,
+                  products[0]?.id ?? "empty",
+                ].join("|")}
                 initialProducts={products}
                 initialPage={state.page}
                 initialHasMore={hasMore}

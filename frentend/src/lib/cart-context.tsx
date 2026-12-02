@@ -249,37 +249,20 @@ export const useCartStore = create<CartStoreState>()(
             if (Object.keys(c).length) changes[live.id] = c;
           }
 
-          let itemsChanged = false;
           const nextItems = items.map((i) => {
             const live = requested.has(i.product.id) ? byId.get(i.product.id) : undefined;
             if (!live) return i;
-            const nextQty = Math.min(
-              i.quantity,
-              effectiveMaxQty(live, storeSettings, productQtyLimits),
-            );
-            const priceChanged =
-              i.variationId == null && Number(live.price) !== Number(i.product.price);
-            const stockChanged =
-              live.stock_status !== i.product.stock_status ||
-              live.stock_quantity !== i.product.stock_quantity;
-            if (!priceChanged && !stockChanged && nextQty === i.quantity) return i;
-            itemsChanged = true;
             return {
               ...i,
               product:
                 i.variationId != null
                   ? { ...live, price: i.product.price, images: i.product.images }
                   : live,
-              quantity: nextQty,
+              quantity: Math.min(i.quantity, effectiveMaxQty(live, storeSettings, productQtyLimits)),
             };
           });
 
-          const hasChanges = Object.keys(changes).length > 0;
-          if (!itemsChanged && missing.length === 0 && !hasChanges && get().missingIds.length === 0 && Object.keys(get().changes).length === 0) {
-            set({ syncing: false });
-          } else {
-            set({ ...syncTotals(itemsChanged ? nextItems : items, missing, changes), syncing: false });
-          }
+          set({ ...syncTotals(nextItems, missing, changes), syncing: false });
         } catch {
           // keep saved snapshot on network failure
         } finally {

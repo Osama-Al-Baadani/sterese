@@ -1,23 +1,20 @@
 "use client";
 
-import { memo } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import { Languages } from "lucide-react";
 import { usePathname, useRouter } from "@/i18n/navigation";
+import { useSearchParams } from "next/navigation";
 
-function LanguageSwitcher({ variant = "dark" }: { variant?: "dark" | "light" }) {
+export default function LanguageSwitcher({ variant = "dark" }: { variant?: "dark" | "light" }) {
   const t = useTranslations("nav");
   const locale = useLocale();
   const pathname = usePathname();
+  const searchParams = useSearchParams();
   const router = useRouter();
 
   function toggle() {
     const next = locale === "ar" ? "en" : "ar";
-    const query =
-      typeof window !== "undefined"
-        ? Object.fromEntries(new URLSearchParams(window.location.search))
-        : {};
-    router.replace({ pathname, query }, { locale: next });
+    router.replace({ pathname, query: Object.fromEntries(searchParams) }, { locale: next });
   }
 
   const tone =
@@ -38,5 +35,3 @@ function LanguageSwitcher({ variant = "dark" }: { variant?: "dark" | "light" }) 
     </button>
   );
 }
-
-export default memo(LanguageSwitcher);

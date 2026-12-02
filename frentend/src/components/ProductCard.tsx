@@ -6,7 +6,6 @@ import { useTranslations } from "next-intl";
 import { Star } from "lucide-react";
 import { bundleLabel } from "@/lib/format";
 import { localizedName } from "@/lib/i18n-helpers";
-import { setPreviewProduct } from "@/lib/product-preview-cache";
 import type { Product } from "@/lib/types";
 import AddToCartButton from "./AddToCartButton";
 import FavoriteButton from "./FavoriteButton";
@@ -15,7 +14,6 @@ import SarPrice from "./SarPrice";
 
 function ProductCard({ product, locale }: { product: Product; locale: string }) {
   const tCommon = useTranslations("common");
-  const cacheForInstantOpen = () => setPreviewProduct(product);
   const outOfStock = product.stock_status === "outofstock";
   const rating = Number(product.average_rating);
   const bundle = bundleLabel(product.bundle_qty);
@@ -47,9 +45,6 @@ function ProductCard({ product, locale }: { product: Product; locale: string }) 
       <div className="relative aspect-square overflow-hidden border-b border-navy-900/[0.05] bg-gradient-to-b from-slate-50/70 to-white">
         <Link
           href={`/product/${product.id}`}
-          onMouseDown={cacheForInstantOpen}
-          onTouchStart={cacheForInstantOpen}
-          onClick={cacheForInstantOpen}
           className="relative block h-full w-full"
         >
           <ProductCardImageSlider images={product.images} name={name} />
@@ -107,9 +102,6 @@ function ProductCard({ product, locale }: { product: Product; locale: string }) 
         <Link
           href={`/product/${product.id}`}
           prefetch={false}
-          onMouseDown={cacheForInstantOpen}
-          onTouchStart={cacheForInstantOpen}
-          onClick={cacheForInstantOpen}
           className="line-clamp-2 min-h-[2.3rem] text-[13px] font-bold leading-snug text-navy-900 transition-colors group-hover:text-brand-700"
         >
           {name}

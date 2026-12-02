@@ -80,6 +80,7 @@ export default function ProductGallery({
                   alt={isActive ? name : ""}
                   fill
                   priority={i === 0}
+                  decoding={i === 0 ? "sync" : "async"}
                   loading={i === 0 ? undefined : "eager"}
                   sizes="(min-width: 1024px) 40vw, 90vw"
                   className={`cursor-zoom-in object-cover transition-all duration-200 group-hover:scale-[1.03] ${

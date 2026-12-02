@@ -91,29 +91,6 @@ async function RelatedProductsSection({
   );
 }
 
-function RelatedProductsSkeleton({ title }: { title: string }) {
-  return (
-    <section className="mt-16" aria-busy="true">
-      <h2 className="mb-6 text-xl font-extrabold text-navy-900">{title}</h2>
-      <div className="flex gap-3 overflow-hidden pb-1">
-        {Array.from({ length: 6 }).map((_, i) => (
-          <div
-            key={i}
-            className="w-40 shrink-0 overflow-hidden rounded-2xl border border-navy-900/[0.06] bg-white sm:w-44 md:w-48"
-          >
-            <div className="aspect-square animate-pulse bg-slate-100" />
-            <div className="space-y-2 p-3">
-              <div className="h-3.5 w-3/4 animate-pulse rounded bg-navy-900/10" />
-              <div className="h-3.5 w-1/2 animate-pulse rounded bg-navy-900/10" />
-              <div className="mt-3 h-5 w-1/3 animate-pulse rounded bg-navy-900/15" />
-            </div>
-          </div>
-        ))}
-      </div>
-    </section>
-  );
-}
-
 export default async function ProductPage({ params }: { params: Promise<Params> }) {
   const { id, locale } = await params;
   setRequestLocale(locale);
@@ -241,7 +218,7 @@ export default async function ProductPage({ params }: { params: Promise<Params> 
             </div>
           </div>
 
-          <Suspense fallback={<RelatedProductsSkeleton title={t("related")} />}>
+          <Suspense fallback={null}>
             <RelatedProductsSection product={product} title={t("related")} />
           </Suspense>
         </div>

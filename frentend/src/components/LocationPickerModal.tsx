@@ -321,17 +321,14 @@ export default function LocationPickerModal({
         <div className="mx-auto mb-4 h-1 w-10 rounded-full bg-navy-900/10" />
 
         <div className="mb-1 text-xs font-semibold text-navy-400">{t("selected")}</div>
-        {isGeocoding ? (
-          <div className="mb-3 space-y-1.5">
-            <div className="h-3.5 w-52 animate-pulse rounded bg-navy-900/10" />
-            <div className="h-3.5 w-28 animate-pulse rounded bg-navy-900/10" />
-          </div>
-        ) : (
-          <div className="mb-3 flex items-start gap-1.5">
+        <div className="mb-3 flex items-start gap-1.5">
+          {isGeocoding ? (
+            <Loader2 className="mt-0.5 h-4 w-4 shrink-0 animate-spin text-brand-600" aria-hidden />
+          ) : (
             <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-brand-600" aria-hidden />
-            <span className="text-sm font-bold text-navy-900">{address ?? t("movePrompt")}</span>
-          </div>
-        )}
+          )}
+          <span className="text-sm font-bold text-navy-900">{address ?? t("movePrompt")}</span>
+        </div>
 
         {zone && (
           <div className="mb-3 inline-flex items-center gap-1.5 rounded-lg bg-brand-50 px-2.5 py-1 text-xs font-bold text-brand-700">

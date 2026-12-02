@@ -3,15 +3,15 @@
 import { useTranslations } from "next-intl";
 import { Link } from "@/i18n/navigation";
 import { User } from "lucide-react";
-import { useAuth } from "@/lib/auth-context";
+import { useAuthStore } from "@/lib/auth-context";
 
 export default function AccountIcon() {
   const tNav = useTranslations("nav");
-  const { isLoggedIn, hydrated } = useAuth();
+  const isLoggedIn = useAuthStore((s) => s.hydrated && !!s.customer);
 
   return (
     <Link
-      href={hydrated && isLoggedIn ? "/account" : "/login"}
+      href={isLoggedIn ? "/account" : "/login"}
       className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-white/90 transition hover:bg-white/12 hover:text-white"
       aria-label={tNav("account")}
     >

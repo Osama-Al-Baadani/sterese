@@ -1,15 +1,9 @@
 "use client";
 
-import {
-  createContext,
-  useCallback,
-  useContext,
-  useEffect,
-  useMemo,
-  useState,
-  type ReactNode,
-} from "react";
+import { create } from "zustand";
+import { persist, type PersistStorage } from "zustand/middleware";
 
+// شكل بيانات العميل النظيفة داخل الموقع
 export interface Customer {
   id: number;
   firstName: string;
@@ -18,22 +12,7 @@ export interface Customer {
   email: string;
 }
 
-interface AuthContextValue {
-  customer: Customer | null;
-  authToken: string | null;
-  isLoggedIn: boolean;
-  hydrated: boolean;
-  sendOtp: (phone: string) => Promise<void>;
-  verifyOtp: (phone: string, code: string) => Promise<{ isNew: boolean }>;
-  setProfileName: (firstName: string) => Promise<void>;
-  logout: () => void;
-}
-
-const AuthContext = createContext<AuthContextValue | null>(null);
-
-const CUSTOMER_KEY = "storeseco_customer_v1";
-const TOKEN_KEY = "storeseco_auth_token_v1";
-
+// شكل البيانات الخام القادمة من السيرفر (الـ API) قبل التنظيف
 interface RawCustomer {
   id: number;
   first_name?: string;
@@ -43,6 +22,27 @@ interface RawCustomer {
   auth_token?: string;
 }
 
+// واجهة المخزن (البيانات + الدوال المتاحة لبقية صفحات الموقع)
+export interface AuthStore {
+  customer: Customer | null;
+  authToken: string | null;
+  hydrated: boolean;
+  setHydrated: (v: boolean) => void;
+  sendOtp: (phone: string) => Promise<void>;
+  verifyOtp: (phone: string, code: string) => Promise<{ isNew: boolean }>;
+  setProfileName: (firstName: string) => Promise<void>;
+  logout: () => void;
+}
+
+type PersistedAuth = {
+  customer: Customer | null;
+  authToken: string | null;
+};
+
+const LEGACY_CUSTOMER_KEY = "storeseco_customer_v1";
+const LEGACY_TOKEN_KEY = "storeseco_auth_token_v1";
+
+// دالة مساعدة لتحويل بيانات السيرفر (snake_case) إلى شكل Customer المعتمد في الواجهة
 function toCustomer(raw: RawCustomer, fallbackPhone: string): Customer {
   return {
     id: raw.id,
@@ -53,108 +53,125 @@ function toCustomer(raw: RawCustomer, fallbackPhone: string): Customer {
   };
 }
 
-export function AuthProvider({ children }: { children: ReactNode }) {
-  const [customer, setCustomer] = useState<Customer | null>(null);
-  const [authToken, setAuthToken] = useState<string | null>(null);
-  const [hydrated, setHydrated] = useState(false);
-
-  // Same hydration-safe pattern as CartProvider — loaded in an effect, not
-  // a lazy initializer, so the server-rendered (logged-out) markup always
-  // matches the first client render.
-  useEffect(() => {
+// يدعم المفتاح الجديد مع ترحيل جلسات العملاء المسجلين سابقاً تلقائياً دون تسجيل خروجهم
+const authStorage: PersistStorage<PersistedAuth> = {
+  getItem: (name) => {
     try {
-      const rawCustomer = localStorage.getItem(CUSTOMER_KEY);
-      const rawToken = localStorage.getItem(TOKEN_KEY);
-      // eslint-disable-next-line react-hooks/set-state-in-effect
-      if (rawCustomer) setCustomer(JSON.parse(rawCustomer));
-      if (rawToken) setAuthToken(rawToken);
-    } catch {
-      // corrupted/blocked storage — start logged out
-    }
-    setHydrated(true);
-  }, []);
+      const raw = localStorage.getItem(name);
+      if (raw) return JSON.parse(raw);
 
-  const persist = useCallback((nextCustomer: Customer, nextToken: string) => {
-    setCustomer(nextCustomer);
-    setAuthToken(nextToken);
+      const legacyCustomer = localStorage.getItem(LEGACY_CUSTOMER_KEY);
+      const legacyToken = localStorage.getItem(LEGACY_TOKEN_KEY);
+      if (legacyCustomer && legacyToken) {
+        return {
+          state: {
+            customer: JSON.parse(legacyCustomer) as Customer,
+            authToken: legacyToken,
+          },
+          version: 0,
+        };
+      }
+    } catch {
+      // ignore corrupted/blocked storage
+    }
+    return null;
+  },
+  setItem: (name, value) => {
     try {
-      localStorage.setItem(CUSTOMER_KEY, JSON.stringify(nextCustomer));
-      localStorage.setItem(TOKEN_KEY, nextToken);
-    } catch {
-      // storage full/blocked — session just won't persist across reloads
-    }
-  }, []);
-
-  const sendOtp = useCallback(async (phone: string) => {
-    const res = await fetch("/api/auth/send-otp", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ phone }),
-    });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.message ?? "تعذّر إرسال رمز التحقق");
-  }, []);
-
-  const verifyOtp = useCallback(
-    async (phone: string, code: string) => {
-      const res = await fetch("/api/auth/verify-otp", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ phone, code }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.message ?? "رمز التحقق غير صحيح");
-      persist(toCustomer(data, phone), data.auth_token);
-      return { isNew: data.is_new === true };
-    },
-    [persist],
-  );
-
-  const setProfileName = useCallback(
-    async (firstName: string) => {
-      if (!customer || !authToken) return;
-      const res = await fetch(`/api/account/profile`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${authToken}` },
-        body: JSON.stringify({ customer_id: customer.id, first_name: firstName }),
-      });
-      if (!res.ok) return;
-      const data = await res.json();
-      persist(toCustomer(data, customer.phone), authToken);
-    },
-    [customer, authToken, persist],
-  );
-
-  const logout = useCallback(() => {
-    setCustomer(null);
-    setAuthToken(null);
+      localStorage.setItem(name, JSON.stringify(value));
+    } catch {}
+  },
+  removeItem: (name) => {
     try {
-      localStorage.removeItem(CUSTOMER_KEY);
-      localStorage.removeItem(TOKEN_KEY);
-    } catch {
-      // ignore
-    }
-  }, []);
+      localStorage.removeItem(name);
+      localStorage.removeItem(LEGACY_CUSTOMER_KEY);
+      localStorage.removeItem(LEGACY_TOKEN_KEY);
+    } catch {}
+  },
+};
 
-  const value = useMemo<AuthContextValue>(
-    () => ({
-      customer,
-      authToken,
-      isLoggedIn: !!customer,
-      hydrated,
-      sendOtp,
-      verifyOtp,
-      setProfileName,
-      logout,
+// إنشاء مخزن المصادقة عبر Zustand (بدون الحاجة إلى AuthProvider في layout.tsx)
+export const useAuthStore = create<AuthStore>()(
+  persist(
+    (set, get) => ({
+      customer: null,
+      authToken: null,
+      hydrated: false,
+
+      setHydrated: (hydrated) => set({ hydrated }),
+
+      sendOtp: async (phone) => {
+        const res = await fetch("/api/auth/send-otp", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ phone }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.message ?? "تعذّر إرسال رمز التحقق");
+      },
+
+      verifyOtp: async (phone, code) => {
+        const res = await fetch("/api/auth/verify-otp", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ phone, code }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.message ?? "رمز التحقق غير صحيح");
+
+        set({
+          customer: toCustomer(data, phone),
+          authToken: data.auth_token,
+        });
+
+        return { isNew: data.is_new === true };
+      },
+
+      setProfileName: async (firstName) => {
+        const { customer, authToken } = get();
+        if (!customer || !authToken) return;
+
+        const res = await fetch("/api/account/profile", {
+          method: "PUT",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${authToken}`,
+          },
+          body: JSON.stringify({ customer_id: customer.id, first_name: firstName }),
+        });
+        if (!res.ok) return;
+
+        const data = await res.json();
+        set({ customer: toCustomer(data, customer.phone) });
+      },
+
+      logout: () => {
+        try {
+          localStorage.removeItem(LEGACY_CUSTOMER_KEY);
+          localStorage.removeItem(LEGACY_TOKEN_KEY);
+        } catch {}
+        set({ customer: null, authToken: null });
+      },
     }),
-    [customer, authToken, hydrated, sendOtp, verifyOtp, setProfileName, logout],
-  );
+    {
+      name: "storeseco_auth_v1",
+      storage: authStorage,
+      // يمنع تعارض الـ SSR Hydration في Next.js، ثم يتم الاسترجاع تلقائياً في المتصفح أدناه
+      skipHydration: true,
+      partialize: (state) => ({
+        customer: state.customer,
+        authToken: state.authToken,
+      }),
+      onRehydrateStorage: () => (state) => {
+        state?.setHydrated(true);
+      },
+    },
+  ),
+);
 
-  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
-}
-
-export function useAuth(): AuthContextValue {
-  const ctx = useContext(AuthContext);
-  if (!ctx) throw new Error("useAuth must be used within an AuthProvider");
-  return ctx;
+// استرجاع جلسة العميل تلقائياً بعد انتهاء أول رندر في المتصفح (بديل AuthProvider)
+if (typeof window !== "undefined") {
+  setTimeout(() => {
+    void useAuthStore.persist.rehydrate();
+  }, 0);
 }

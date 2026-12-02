@@ -3,7 +3,7 @@
 import { Heart, Home, ShoppingCart, Store, User } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { Link, usePathname } from "@/i18n/navigation";
-import { useAuth } from "@/lib/auth-context";
+import { useAuthStore } from "@/lib/auth-context";
 import { useCartCount } from "@/lib/cart-context";
 import { useFavoritesCount } from "@/lib/favorites-context";
 
@@ -12,7 +12,7 @@ export default function MobileBottomNav() {
   const pathname = usePathname();
   const count = useCartCount();
   const favoritesCount = useFavoritesCount();
-  const { isLoggedIn, hydrated } = useAuth();
+  const isLoggedIn = useAuthStore((s) => s.hydrated && !!s.customer);
 
   const tabs = [
     { href: "/", label: t("home"), Icon: Home, match: (p: string) => p === "/" },
@@ -26,7 +26,7 @@ export default function MobileBottomNav() {
       match: (p: string) => p === "/favorites",
     },
     {
-      href: hydrated && isLoggedIn ? "/account" : "/login",
+      href: isLoggedIn ? "/account" : "/login",
       label: t("account"),
       Icon: User,
       match: (p: string) => p === "/account" || p === "/login",

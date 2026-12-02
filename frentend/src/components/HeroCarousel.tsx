@@ -2,22 +2,41 @@
 
 import Image from "next/image";
 import { Link } from "@/i18n/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Banner } from "@/lib/types";
 import { linkHref } from "@/lib/types";
 
 export default function HeroCarousel({ banners }: { banners: Banner[] }) {
   const [active, setActive] = useState(0);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const isVisibleRef = useRef(true);
   const safeActive = banners.length > 0 ? active % banners.length : 0;
 
   useEffect(() => {
+    const el = containerRef.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    const obs = new IntersectionObserver(
+      ([entry]) => {
+        isVisibleRef.current = Boolean(entry?.isIntersecting);
+      },
+      { threshold: 0.05 },
+    );
+    obs.observe(el);
+    return () => obs.disconnect();
+  }, []);
+
+  useEffect(() => {
     if (banners.length < 2) return;
-    const id = setInterval(() => setActive((i) => (i + 1) % banners.length), 5000);
+    const id = setInterval(() => {
+      if (!document.hidden && isVisibleRef.current) {
+        setActive((i) => (i + 1) % banners.length);
+      }
+    }, 5000);
     return () => clearInterval(id);
   }, [banners.length]);
 
   return (
-    <div className="w-full">
+    <div ref={containerRef} className="w-full">
       {/* Taller on mobile than the source image's native 4:1 (1600×400) — a
           strip that reads fine on a wide desktop viewport shrinks to a
           barely-there sliver on a phone-width screen. 2.5:1 (not the same

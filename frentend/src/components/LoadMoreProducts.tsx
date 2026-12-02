@@ -21,11 +21,13 @@ export interface BrowseFilterParams {
 }
 
 export default function LoadMoreProducts({
+  filterKey,
   initialProducts,
   initialPage,
   initialHasMore,
   filters,
 }: {
+  filterKey?: string;
   initialProducts: Product[];
   initialPage: number;
   initialHasMore: boolean;
@@ -42,7 +44,20 @@ export default function LoadMoreProducts({
   });
   const [loading, setLoading] = useState(false);
   const [lockedMinHeight, setLockedMinHeight] = useState<number | undefined>(undefined);
+  const [syncedKey, setSyncedKey] = useState(filterKey);
   const gridRef = useRef<HTMLDivElement | null>(null);
+
+  // Smoothly update grid state in place when filters/category change instead of
+  // unmounting and remounting all 24 ProductCard DOM subtrees via a changing `key`.
+  if (filterKey !== syncedKey) {
+    setSyncedKey(filterKey);
+    setProducts(initialProducts);
+    setPage(initialPage);
+    setHasMore(initialHasMore);
+    setMaxKnownPage(initialHasMore ? initialPage + 1 : initialPage);
+    setPageCache({ [initialPage]: { items: initialProducts, hasMore: initialHasMore } });
+    setLoading(false);
+  }
 
   function buildParams(targetPage: number) {
     const params = new URLSearchParams();

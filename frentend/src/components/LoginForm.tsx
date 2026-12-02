@@ -5,7 +5,7 @@ import { useState } from "react";
 import { Loader2, Lock, Phone, User } from "lucide-react";
 import { useTranslations } from "next-intl"; // Client translations hook for auth labels
 import { useRouter } from "@/i18n/navigation"; // Locale-aware router so redirects preserve /en
-import { useAuth } from "@/lib/auth-context";
+import { useAuthStore } from "@/lib/auth-context";
 
 type Step = "phone" | "otp" | "name";
 
@@ -17,7 +17,9 @@ export default function LoginForm() {
   const rawRedirect = searchParams.get("redirect") || "/account";
   const safePath = rawRedirect.startsWith("/") && !rawRedirect.startsWith("//") ? rawRedirect : "/account";
   const redirectTo = safePath.replace(/^\/(en|ar)(?=\/|$)/, "") || "/";
-  const { sendOtp, verifyOtp, setProfileName } = useAuth();
+  const sendOtp = useAuthStore((s) => s.sendOtp);
+  const verifyOtp = useAuthStore((s) => s.verifyOtp);
+  const setProfileName = useAuthStore((s) => s.setProfileName);
 
   const [step, setStep] = useState<Step>("phone");
   const [phone, setPhone] = useState("");

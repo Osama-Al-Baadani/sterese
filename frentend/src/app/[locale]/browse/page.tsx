@@ -148,7 +148,6 @@ export default async function BrowsePage({
       <main className="flex-1">
         <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
           <BrowseInteractive
-            key={[search, category, brand, tag, sort, minPrice, maxPrice, inStock, page].join("|")}
             homeLabel={tNav("home")}
             defaultTitle={t("title")}
             initialProducts={products}

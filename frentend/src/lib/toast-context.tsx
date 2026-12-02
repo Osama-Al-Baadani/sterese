@@ -1,12 +1,6 @@
 "use client";
 
-import {
-  createContext,
-  useContext,
-  useState,
-  useSyncExternalStore,
-  type ReactNode,
-} from "react";
+import { create } from "zustand";
 import { AlertCircle, CheckCircle2, Info, X } from "lucide-react";
 
 export type ToastVariant = "success" | "info" | "error";
@@ -17,65 +11,37 @@ interface ToastItem {
   variant: ToastVariant;
 }
 
-interface ToastContextValue {
-  showToast: (message: string, variant?: ToastVariant) => void;
-}
-
 interface ToastStore {
-  subscribe: (listener: () => void) => () => void;
-  getSnapshot: () => ToastItem[];
-  getServerSnapshot: () => ToastItem[];
+  toasts: ToastItem[];
+  showToast: (message: string, variant?: ToastVariant) => void;
   dismiss: (id: number) => void;
-  ctxValue: ToastContextValue;
 }
 
-const EMPTY_TOASTS: ToastItem[] = [];
+let nextId = 1;
 
-function createToastStore(): ToastStore {
-  let toasts: ToastItem[] = EMPTY_TOASTS;
-  let nextId = 1;
-  const listeners = new Set<() => void>();
-
-  const emit = () => {
-    for (const listener of listeners) listener();
-  };
-
-  const dismiss = (id: number) => {
-    const next = toasts.filter((t) => t.id !== id);
-    if (next.length === toasts.length) return;
-    toasts = next.length === 0 ? EMPTY_TOASTS : next;
-    emit();
-  };
-
-  const showToast = (message: string, variant: ToastVariant = "success") => {
+export const useToastStore = create<ToastStore>((set) => ({
+  toasts: [],
+  dismiss: (id) =>
+    set((s) => ({
+      toasts: s.toasts.filter((t) => t.id !== id),
+    })),
+  showToast: (message, variant = "success") => {
     const id = nextId++;
-    toasts = [...toasts.slice(-3), { id, message, variant }];
-    emit();
+    set((s) => ({ toasts: [...s.toasts.slice(-3), { id, message, variant }] }));
     setTimeout(() => {
-      dismiss(id);
+      useToastStore.getState().dismiss(id);
     }, 2800);
-  };
+  },
+}));
 
-  return {
-    subscribe(listener) {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
-    getSnapshot: () => toasts,
-    getServerSnapshot: () => EMPTY_TOASTS,
-    dismiss,
-    ctxValue: { showToast },
-  };
-}
+const TOAST_ACTIONS = { showToast: useToastStore.getState().showToast };
 
-const ToastContext = createContext<ToastContextValue | null>(null);
+/** يرجع دالة ثابتة بدون اشتراك في قائمة الإشعارات — لا يسبّب أي Re-render للأزرار */
+export const useToast = () => TOAST_ACTIONS;
 
-function ToastViewport({ store }: { store: ToastStore }) {
-  const toasts = useSyncExternalStore(
-    store.subscribe,
-    store.getSnapshot,
-    store.getServerSnapshot,
-  );
+export function ToastViewport() {
+  const toasts = useToastStore((s) => s.toasts);
+  const dismiss = useToastStore((s) => s.dismiss);
 
   if (toasts.length === 0) return null;
 
@@ -87,11 +53,7 @@ function ToastViewport({ store }: { store: ToastStore }) {
     >
       {toasts.map((t) => {
         const Icon =
-          t.variant === "error"
-            ? AlertCircle
-            : t.variant === "info"
-              ? Info
-              : CheckCircle2;
+          t.variant === "error" ? AlertCircle : t.variant === "info" ? Info : CheckCircle2;
         const colors =
           t.variant === "error"
             ? "border-rose-200 bg-rose-50 text-rose-900"
@@ -115,7 +77,7 @@ function ToastViewport({ store }: { store: ToastStore }) {
             <span className="flex-1 leading-snug">{t.message}</span>
             <button
               type="button"
-              onClick={() => store.dismiss(t.id)}
+              onClick={() => dismiss(t.id)}
               className="rounded-full p-1 opacity-60 transition hover:bg-black/5 hover:opacity-100"
               aria-label="Close"
             >
@@ -126,21 +88,4 @@ function ToastViewport({ store }: { store: ToastStore }) {
       })}
     </div>
   );
-}
-
-export function ToastProvider({ children }: { children: ReactNode }) {
-  const [store] = useState(createToastStore);
-
-  return (
-    <ToastContext.Provider value={store.ctxValue}>
-      {children}
-      <ToastViewport store={store} />
-    </ToastContext.Provider>
-  );
-}
-
-export function useToast(): ToastContextValue {
-  const ctx = useContext(ToastContext);
-  if (!ctx) throw new Error("useToast must be used within a ToastProvider");
-  return ctx;
 }

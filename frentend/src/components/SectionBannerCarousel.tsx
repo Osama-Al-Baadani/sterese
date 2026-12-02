@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 import { Link } from "@/i18n/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { HomeSectionBanner } from "@/lib/types";
 
 export default function SectionBannerCarousel({
@@ -13,17 +13,39 @@ export default function SectionBannerCarousel({
   title: string;
 }) {
   const [active, setActive] = useState(0);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const isVisibleRef = useRef(false);
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el || typeof IntersectionObserver === "undefined") {
+      isVisibleRef.current = true;
+      return;
+    }
+    const obs = new IntersectionObserver(
+      ([entry]) => {
+        isVisibleRef.current = Boolean(entry?.isIntersecting);
+      },
+      { threshold: 0.05 },
+    );
+    obs.observe(el);
+    return () => obs.disconnect();
+  }, []);
 
   useEffect(() => {
     if (banners.length < 2) return;
-    const id = setInterval(() => setActive((i) => (i + 1) % banners.length), 5000);
+    const id = setInterval(() => {
+      if (!document.hidden && isVisibleRef.current) {
+        setActive((i) => (i + 1) % banners.length);
+      }
+    }, 5000);
     return () => clearInterval(id);
   }, [banners.length]);
 
   if (banners.length === 0) return null;
 
   return (
-    <div className="-mx-4 mb-5 sm:mx-0 sm:mb-6">
+    <div ref={containerRef} className="-mx-4 mb-5 sm:mx-0 sm:mb-6">
       <div className="relative aspect-[3.25/1] w-full overflow-hidden rounded-none bg-navy-900/[0.03] sm:aspect-[4/1] sm:rounded-2xl">
         {banners.map((b, i) => (
           <Link

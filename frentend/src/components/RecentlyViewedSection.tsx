@@ -7,6 +7,10 @@ import { getRecentlyViewedIds } from "@/lib/recently-viewed";
 import type { Product } from "@/lib/types";
 import ProductCard from "./ProductCard";
 
+// In-memory cache shared across route transitions so navigating between product
+// pages and Home doesn't re-fetch already-loaded items or flash from empty.
+const productCache = new Map<number, Product>();
+
 export default function RecentlyViewedSection({
   excludeId,
 }: {
@@ -20,17 +24,33 @@ export default function RecentlyViewedSection({
     const ids = getRecentlyViewedIds().filter((id) => id !== excludeId).slice(0, 8);
     if (ids.length === 0) return;
 
-    fetch(`/api/products?ids=${ids.join(",")}`)
+    const cached = ids
+      .map((id) => productCache.get(id))
+      .filter((p): p is Product => Boolean(p));
+
+    if (cached.length > 0) {
+      queueMicrotask(() => setProducts(cached));
+    }
+
+    const missing = ids.filter((id) => !productCache.has(id));
+    if (missing.length === 0) return;
+
+    const controller = new AbortController();
+    fetch(`/api/products?ids=${missing.join(",")}`, { signal: controller.signal })
       .then((r) => (r.ok ? r.json() : []))
       .then((data: Product[]) => {
         if (!Array.isArray(data)) return;
-        const byId = new Map(data.map((p) => [p.id, p]));
-        const ordered = ids.map((id) => byId.get(id)).filter((p): p is Product => Boolean(p));
+        for (const p of data) productCache.set(p.id, p);
+        const ordered = ids
+          .map((id) => productCache.get(id))
+          .filter((p): p is Product => Boolean(p));
         setProducts(ordered);
       })
       .catch(() => {
-        // fail silently
+        // ignore abort/network
       });
+
+    return () => controller.abort();
   }, [excludeId]);
 
   if (products.length === 0) return null;

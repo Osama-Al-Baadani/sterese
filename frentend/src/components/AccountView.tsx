@@ -5,7 +5,7 @@ import { Link, useRouter } from "@/i18n/navigation";
 import { useEffect, useState } from "react";
 import { useTranslations } from "next-intl";
 import { Briefcase, Gift, Heart, Home, LogOut, MapPin, Package, Pencil, Plus, Trash2, User, Users } from "lucide-react";
-import { useAuth } from "@/lib/auth-context";
+import { useAuthStore } from "@/lib/auth-context";
 import type { CustomerAddress, DeliveryZone } from "@/lib/types";
 import type { LocationPickResult } from "./LocationPickerModal";
 
@@ -22,7 +22,8 @@ export default function AccountView({ deliveryZones }: { deliveryZones: Delivery
   const router = useRouter();
   const t = useTranslations("account");
   const tCommon = useTranslations("common");
-  const { customer, authToken, hydrated, isLoggedIn, logout, setProfileName } = useAuth();
+  const { customer, authToken, hydrated, logout, setProfileName } = useAuthStore();
+  const isLoggedIn = !!customer;
 
   const [addresses, setAddresses] = useState<CustomerAddress[]>([]);
   const [loadingAddresses, setLoadingAddresses] = useState(true);

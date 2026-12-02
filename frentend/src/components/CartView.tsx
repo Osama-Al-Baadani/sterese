@@ -5,7 +5,7 @@ import { Link } from "@/i18n/navigation";
 import { AlertTriangle, CheckCircle2, Loader2, Minus, PackageX, Plus, ShoppingBag, Trash2, Truck, X } from "lucide-react";
 import { useLocale, useTranslations } from "next-intl";
 import { useCart, useCartSync } from "@/lib/cart-context";
-import { useAuth } from "@/lib/auth-context";
+import { useAuthStore } from "@/lib/auth-context";
 import { formatPrice } from "@/lib/format";
 import { localizedName } from "@/lib/i18n-helpers";
 import SarPrice from "./SarPrice";
@@ -27,7 +27,7 @@ export default function CartView() {
     removeUnavailable,
     dismissChanges,
   } = useCart();
-  const { isLoggedIn } = useAuth();
+  const isLoggedIn = useAuthStore((s) => s.hydrated && !!s.customer);
 
   useCartSync();
 
@@ -103,14 +103,14 @@ export default function CartView() {
 
       <div className="grid grid-cols-1 gap-8 lg:grid-cols-[1fr_340px]">
         <div className="space-y-3">
-          {items.map(({ product, quantity }) => {
+          {items.map(({ product, quantity, variationId, variationLabel }) => {
             const image = product.images[0]?.src;
             const name = localizedName(product, locale);
             const change = changes[product.id];
             const isUnavailable = change?.unavailable;
             return (
               <div
-                key={product.id}
+                key={`${product.id}-${variationId ?? "base"}`}
                 className={`flex items-center gap-4 rounded-2xl border p-3 ${
                   isUnavailable ? "border-rose-200 bg-rose-50/40" : "border-navy-900/8"
                 }`}
@@ -129,6 +129,9 @@ export default function CartView() {
                   <Link href={`/product/${product.id}`} className="line-clamp-2 text-sm font-semibold text-navy-900 hover:text-brand-700">
                     {name}
                   </Link>
+                  {variationLabel && (
+                    <p className="mt-0.5 text-xs font-medium text-navy-500">{variationLabel}</p>
+                  )}
                   <p className="mt-1 text-sm font-bold text-brand-700"><SarPrice amount={product.price} /></p>
                   {change?.oldPrice && (
                     <p className="mt-0.5 text-xs font-medium text-amber-700">
@@ -146,7 +149,7 @@ export default function CartView() {
                 <div className="flex shrink-0 items-center gap-1 rounded-full border border-navy-900/10 p-1">
                   <button
                     type="button"
-                    onClick={() => setQuantity(product.id, quantity - 1)}
+                    onClick={() => setQuantity(product.id, quantity - 1, variationId ?? null)}
                     className="flex h-7 w-7 items-center justify-center rounded-full text-navy-700 hover:bg-navy-900/5"
                     aria-label={tCommon("decreaseQty")}
                   >
@@ -155,7 +158,7 @@ export default function CartView() {
                   <span className="w-6 text-center text-sm font-bold">{quantity}</span>
                   <button
                     type="button"
-                    onClick={() => setQuantity(product.id, quantity + 1)}
+                    onClick={() => setQuantity(product.id, quantity + 1, variationId ?? null)}
                     disabled={isUnavailable || quantity >= maxQtyFor(product)}
                     className="flex h-7 w-7 items-center justify-center rounded-full text-navy-700 hover:bg-navy-900/5 disabled:opacity-40"
                     aria-label={tCommon("increaseQty")}
@@ -166,7 +169,7 @@ export default function CartView() {
 
                 <button
                   type="button"
-                  onClick={() => removeItem(product.id)}
+                  onClick={() => removeItem(product.id, variationId ?? null)}
                   className="shrink-0 rounded-full p-2 text-navy-300 transition hover:bg-rose-50 hover:text-rose-600"
                   aria-label={tCommon("removeFromCart")}
                 >

@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { ChevronDown, Download, Package, PackageX } from "lucide-react";
 import { useLocale, useTranslations } from "next-intl"; // Client i18n hooks for orders list and date formatting
 import { useRouter } from "@/i18n/navigation"; // Locale-aware router so /login redirect keeps /en
-import { useAuth } from "@/lib/auth-context";
+import { useAuthStore } from "@/lib/auth-context";
 import { bundleLabel } from "@/lib/format";
 import InvoiceModal from "./InvoiceModal";
 import SarPrice from "./SarPrice";
@@ -40,7 +40,8 @@ export default function OrdersView() {
   const t = useTranslations("orders"); // Orders UI translations
   const locale = useLocale(); // Active locale for date formatting
   const router = useRouter();
-  const { customer, authToken, hydrated, isLoggedIn } = useAuth();
+  const { customer, authToken, hydrated } = useAuthStore();
+  const isLoggedIn = !!customer;
 
   // Translate known delivery statuses via next-intl, falling back safely for unknown values
   function deliveryStatusLabel(status: string | null) {

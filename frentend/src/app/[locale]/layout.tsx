@@ -4,15 +4,12 @@ import { NextIntlClientProvider, hasLocale } from "next-intl";
 import { getMessages, getTranslations, setRequestLocale } from "next-intl/server"; // Load locale messages explicitly
 import { notFound } from "next/navigation";
 import { routing } from "@/i18n/routing";
-import { AuthProvider } from "@/lib/auth-context";
 import { getStorefrontInit } from "@/lib/api";
-import { CartProvider } from "@/lib/cart-context";
 import AiAdvisorChat from "@/components/AiAdvisorChat";
 import CartDrawer from "@/components/CartDrawer";
 import ErrorLogger from "@/components/ErrorLogger";
 import StorefrontLiveSync from "@/components/StorefrontLiveSync";
-import { FavoritesProvider } from "@/lib/favorites-context";
-import { ToastProvider } from "@/lib/toast-context";
+import { ToastViewport } from "@/lib/toast-context";
 import { safeJsonLd } from "@/lib/format";
 import { isIndexable } from "@/lib/seo";
 import { gtmScript, GtmNoscript } from "@/components/GoogleTagManager";
@@ -163,17 +160,10 @@ export default async function LocaleLayout({
         <StorefrontLiveSync initialVersion={init?.version} />
         {/* Pass locale and messages explicitly so client components always match the active route locale */}
         <NextIntlClientProvider locale={locale} messages={messages}>
-          <ToastProvider>
-            <AuthProvider>
-              <CartProvider>
-                <FavoritesProvider>
-                  {children}
-                  <CartDrawer />
-                  <AiAdvisorChat />
-                </FavoritesProvider>
-              </CartProvider>
-            </AuthProvider>
-          </ToastProvider>
+          {children}
+          <CartDrawer />
+          <AiAdvisorChat />
+          <ToastViewport />
         </NextIntlClientProvider>
       </body>
     </html>

@@ -1,4 +1,6 @@
-import { memo } from "react";
+"use client";
+
+import { memo, useState } from "react";
 import { Link } from "@/i18n/navigation";
 import { useTranslations } from "next-intl";
 import { Star } from "lucide-react";
@@ -12,6 +14,10 @@ import SarPrice from "./SarPrice";
 
 function ProductCard({ product, locale }: { product: Product; locale: string }) {
   const tCommon = useTranslations("common");
+  const [prefetchFull, setPrefetchFull] = useState(false);
+  const triggerPrefetch = () => {
+    if (!prefetchFull) setPrefetchFull(true);
+  };
   const outOfStock = product.stock_status === "outofstock";
   const rating = Number(product.average_rating);
   const bundle = bundleLabel(product.bundle_qty);
@@ -38,11 +44,17 @@ function ProductCard({ product, locale }: { product: Product; locale: string }) 
       : null;
 
   return (
-    <div className="group flex h-full flex-col overflow-hidden rounded-2xl border border-navy-900/[0.06] bg-white shadow-[0_2px_10px_-4px_rgba(17,34,64,0.08)] transition-all duration-300 hover:-translate-y-1 hover:border-brand-300/75 hover:shadow-[0_14px_30px_-10px_rgba(21,99,163,0.16)]">
+    <div
+      onMouseEnter={triggerPrefetch}
+      onTouchStart={triggerPrefetch}
+      onFocus={triggerPrefetch}
+      className="group flex h-full flex-col overflow-hidden rounded-2xl border border-navy-900/[0.06] bg-white shadow-[0_2px_10px_-4px_rgba(17,34,64,0.08)] transition-all duration-300 hover:-translate-y-1 hover:border-brand-300/75 hover:shadow-[0_14px_30px_-10px_rgba(21,99,163,0.16)]"
+    >
       {/* Image area */}
       <div className="relative aspect-square overflow-hidden border-b border-navy-900/[0.05] bg-gradient-to-b from-slate-50/70 to-white">
         <Link
           href={`/product/${product.id}`}
+          prefetch={prefetchFull ? true : undefined}
           className="relative block h-full w-full"
         >
           <ProductCardImageSlider images={product.images} name={name} />
@@ -99,6 +111,7 @@ function ProductCard({ product, locale }: { product: Product; locale: string }) 
 
         <Link
           href={`/product/${product.id}`}
+          prefetch={false}
           className="line-clamp-2 min-h-[2.3rem] text-[13px] font-bold leading-snug text-navy-900 transition-colors group-hover:text-brand-700"
         >
           {name}

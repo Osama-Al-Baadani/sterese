@@ -1,3 +1,4 @@
+import { Suspense } from "react";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { Gift, Star } from "lucide-react";
@@ -75,18 +76,56 @@ async function getRelatedProducts(product: Product): Promise<Product[]> {
   return sameCategory.filter((p) => p.id !== product.id).slice(0, 8);
 }
 
+async function RelatedProductsSection({
+  product,
+  title,
+}: {
+  product: Product;
+  title: string;
+}) {
+  const related = await getRelatedProducts(product);
+  if (related.length === 0) return null;
+  return (
+    <section className="mt-16">
+      <h2 className="mb-6 text-xl font-extrabold text-navy-900">{title}</h2>
+      <HomeSectionProducts products={related} />
+    </section>
+  );
+}
+
+function RelatedProductsSkeleton({ title }: { title: string }) {
+  return (
+    <section className="mt-16" aria-busy="true">
+      <h2 className="mb-6 text-xl font-extrabold text-navy-900">{title}</h2>
+      <div className="flex gap-3 overflow-hidden pb-1">
+        {Array.from({ length: 6 }).map((_, i) => (
+          <div
+            key={i}
+            className="w-40 shrink-0 overflow-hidden rounded-2xl border border-navy-900/[0.06] bg-white sm:w-44 md:w-48"
+          >
+            <div className="aspect-square animate-pulse bg-slate-100" />
+            <div className="space-y-2 p-3">
+              <div className="h-3.5 w-3/4 animate-pulse rounded bg-navy-900/10" />
+              <div className="h-3.5 w-1/2 animate-pulse rounded bg-navy-900/10" />
+              <div className="mt-3 h-5 w-1/3 animate-pulse rounded bg-navy-900/15" />
+            </div>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
 export default async function ProductPage({ params }: { params: Promise<Params> }) {
   const { id, locale } = await params;
   setRequestLocale(locale);
-  const product = await getProduct(Number(id));
-  if (!product) notFound();
-
-  const [related, config, t, tNav] = await Promise.all([
-    getRelatedProducts(product),
+  const [product, config, t, tNav] = await Promise.all([
+    getProduct(Number(id)),
     getAppConfig(),
     getTranslations({ locale, namespace: "product" }),
     getTranslations({ locale, namespace: "nav" }),
   ]);
+  if (!product) notFound();
 
   const outOfStock = product.stock_status === "outofstock";
   const rating = Number(product.average_rating);
@@ -205,12 +244,9 @@ export default async function ProductPage({ params }: { params: Promise<Params> 
             </div>
           </div>
 
-          {related.length > 0 && (
-            <section className="mt-16">
-              <h2 className="mb-6 text-xl font-extrabold text-navy-900">{t("related")}</h2>
-              <HomeSectionProducts products={related} />
-            </section>
-          )}
+          <Suspense fallback={<RelatedProductsSkeleton title={t("related")} />}>
+            <RelatedProductsSection product={product} title={t("related")} />
+          </Suspense>
         </div>
         <RecentlyViewedSection excludeId={product.id} />
       </main>

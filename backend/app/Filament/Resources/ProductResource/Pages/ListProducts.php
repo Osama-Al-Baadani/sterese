@@ -4,12 +4,16 @@ namespace App\Filament\Resources\ProductResource\Pages;
 
 use App\Filament\Actions\ExcelImportAction;
 use App\Filament\Exports\ProductExporter;
+use App\Filament\Imports\CsvProductImporter;
 use App\Filament\Imports\ProductImporter;
+use App\Filament\Imports\ProductUpdateImporter;
 use App\Filament\Resources\ProductResource;
 use App\Filament\Resources\ProductResource\Widgets\ProductStats;
 use App\Models\Product;
 use Filament\Actions\CreateAction;
 use Filament\Actions\ExportAction;
+use Filament\Actions\Exports\Enums\ExportFormat;
+use Filament\Actions\ImportAction;
 use Filament\Resources\Pages\ListRecords;
 use Filament\Schemas\Components\Tabs\Tab;
 use Illuminate\Database\Eloquent\Builder;
@@ -58,17 +62,39 @@ class ListProducts extends ListRecords
     protected function getHeaderActions(): array
     {
         return [
-            ExcelImportAction::make()
-                ->label('استيراد المنتجات (Excel / CSV)')
-                ->modalHeading('استيراد المنتجات دفعة واحدة وإنشاء أقسامها تلقائياً')
+            ExcelImportAction::make('importExcel')
+                ->label('استيراد (Excel)')
+                ->modalHeading('استيراد المنتجات دفعة واحدة من ملف Excel')
                 ->icon('heroicon-o-arrow-up-tray')
                 ->color('info')
                 ->importer(ProductImporter::class),
 
-            ExportAction::make()
-                ->label('تصدير (Excel / CSV)')
+            ImportAction::make('importCsv')
+                ->label('استيراد (CSV)')
+                ->modalHeading('استيراد المنتجات من ملف CSV')
+                ->icon('heroicon-o-document-arrow-up')
+                ->color('info')
+                ->importer(CsvProductImporter::class),
+
+            ImportAction::make('updateProductsCsv')
+                ->label('تحديث المنتجات (CSV)')
+                ->modalHeading('تحديث المنتجات الموجودة عبر SKU من ملف CSV')
+                ->icon('heroicon-o-arrow-path')
+                ->color('warning')
+                ->importer(ProductUpdateImporter::class),
+
+            ExportAction::make('exportExcel')
+                ->label('تصدير (Excel)')
                 ->icon('heroicon-o-arrow-down-tray')
+                ->color('success')
+                ->formats([ExportFormat::Xlsx])
+                ->exporter(ProductExporter::class),
+
+            ExportAction::make('exportCsv')
+                ->label('تصدير (CSV)')
+                ->icon('heroicon-o-document-arrow-down')
                 ->color('gray')
+                ->formats([ExportFormat::Csv])
                 ->exporter(ProductExporter::class),
 
             CreateAction::make()

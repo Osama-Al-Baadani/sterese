@@ -86,9 +86,9 @@ export default function LocationButton({ deliveryZones }: { deliveryZones: Deliv
       <button
         type="button"
         onClick={() => setShowPicker(true)}
-        className="hidden shrink-0 items-center gap-1.5 rounded-full border border-white/15 bg-white/10 px-3.5 py-2 text-sm font-semibold text-white/95 transition hover:bg-white/18 hover:text-white sm:flex"
+        className="hidden shrink-0 items-center gap-1.5 rounded-full border border-navy-900/12 bg-navy-900/[0.06] px-3.5 py-2 text-sm font-bold text-navy-900 transition hover:bg-navy-900/12 sm:flex"
       >
-        <MapPin className="h-4 w-4 text-gold-400" aria-hidden />
+        <MapPin className="h-4 w-4 text-navy-900" aria-hidden />
         {/* Localize saved city name or fall back to translated defaultCity */}
         {location?.city ? localizeCity(location.city, locale) : t("defaultCity")}
       </button>

@@ -12,7 +12,7 @@ export default function AccountIcon() {
   return (
     <Link
       href={isLoggedIn ? "/account" : "/login"}
-      className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-white/90 transition hover:bg-white/12 hover:text-white"
+      className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-navy-900 transition hover:bg-navy-900/10"
       aria-label={tNav("account")}
     >
       <User className="h-5 w-5" aria-hidden />

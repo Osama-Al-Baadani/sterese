@@ -34,19 +34,15 @@ export default async function Header() {
 
   return (
     <>
-      <header className="sticky top-0 z-40 shadow-[0_8px_28px_-12px_rgba(11,21,40,0.35)]">
-        <div className="relative border-b-2 border-gold-500/90">
-          <div
-            aria-hidden
-            className="pointer-events-none absolute inset-0 bg-gradient-to-l from-navy-950 via-navy-900 to-[#14305c] backdrop-blur-md"
-          />
-          <div className="relative mx-auto flex max-w-7xl items-center gap-3.5 px-4 py-3 text-white sm:gap-4 sm:px-6 lg:px-8">
+      <header className="sticky top-0 z-40 shadow-sm">
+        <div className="relative border-b border-black/10 bg-gradient-to-l from-brand-500 via-brand-500 to-gold-400">
+          <div className="relative mx-auto flex max-w-7xl items-center gap-3.5 px-4 py-3 text-navy-900 sm:gap-4 sm:px-6 lg:px-8">
             {/* Localized store brand name for logo alt and title */}
             <Link href="/" className="group flex shrink-0 items-center gap-2.5">
-              <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-white p-1.5 shadow-md shadow-black/20 ring-1 ring-white/25 transition-transform duration-200 group-hover:scale-105">
+              <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-white p-1.5 shadow-sm ring-1 ring-black/5 transition-transform duration-200 group-hover:scale-105">
                 <Image src="/logo.png" alt={t("brandName")} width={32} height={32} priority />
               </span>
-              <span className="hidden text-lg font-black tracking-tight text-white sm:inline">
+              <span className="hidden text-lg font-extrabold tracking-tight text-navy-900 sm:inline">
                 {t("brandName")}
               </span>
             </Link>

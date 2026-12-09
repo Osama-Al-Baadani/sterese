@@ -1,40 +1,40 @@
 @import "tailwindcss";
 
 :root {
-  /* Soft pearl-slate page canvas so pure-white product cards & panels pop with depth */
-  --background: #f4f6fa;
-  --foreground: #112240;
+  /* Crisp white canvas matching ecostore-panel, with warm gold primary & blue hover */
+  --background: #ffffff;
+  --foreground: #1a2742;
 
-  /* Brand — Royal Blue derived directly from the Al Makhazen logo for
-     high-trust, WCAG AA/AAA interactive controls, links, and active states. */
-  --color-brand-50: #eef6fc;
-  --color-brand-100: #d8ebfa;
-  --color-brand-200: #b3d7f5;
-  --color-brand-300: #7db9ec;
-  --color-brand-400: #4496df;
-  --color-brand-500: #1b75bb;
-  --color-brand-600: #1563a3;
-  --color-brand-700: #104d82;
-  --color-brand-800: #0c3a63;
+  /* Brand — matches the app's actual identity (ecostore-panel):
+     Gold (#f0b21f) is the main interactive color (buttons, links, active states,
+     focus rings), swapping to Royal Blue (#1b75bb) on hover/press. */
+  --color-brand-50: #fdf6e6;
+  --color-brand-100: #fbebc4;
+  --color-brand-200: #f6d891;
+  --color-brand-300: #f5cb66;
+  --color-brand-400: #f3be3f;
+  --color-brand-500: #f0b21f;
+  --color-brand-600: #f0b21f;
+  --color-brand-700: #1b75bb;
+  --color-brand-800: #1356a0;
 
-  /* Signature Warm Gold — exact accent from the logo for badges, ratings,
-     header accent strip, dark-surface CTAs, and promotional highlights. */
+  /* Brand gold — badges, ratings, discount labels, and warm highlights. */
   --color-gold-50: #fef9eb;
   --color-gold-100: #fdf0cc;
   --color-gold-300: #f8d474;
-  --color-gold-400: #f5c142;
+  --color-gold-400: #ffd150;
   --color-gold-500: #f0b21f;
-  --color-gold-600: #c98f0a;
+  --color-gold-600: #c9900e;
 
-  /* Executive Navy — typography, dark header/footer surfaces, and muted neutrals. */
-  --color-navy-950: #0b1528;
-  --color-navy-900: #112240;
-  --color-navy-800: #1c3156;
-  --color-navy-700: #2c446b;
-  --color-navy-500: #586d8c;
-  --color-navy-400: #7c90ad;
-  --color-navy-300: #a6b5ca;
-  --color-navy-200: #cbd5e4;
+  /* Navy — body text, headers, and muted neutrals matching ecostore-panel. */
+  --color-navy-950: #0f192d;
+  --color-navy-900: #1a2742;
+  --color-navy-800: #223252;
+  --color-navy-700: #2a3e62;
+  --color-navy-500: #4e6080;
+  --color-navy-400: #7285a1;
+  --color-navy-300: #9bacc0;
+  --color-navy-200: #ccd6e2;
 }
 
 @theme inline {
@@ -69,10 +69,21 @@
   --color-navy-200: var(--color-navy-200);
 }
 
+html {
+  scroll-behavior: smooth;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
 body {
   background: var(--background);
   color: var(--foreground);
   font-family: var(--font-sans), system-ui, sans-serif;
+}
+
+::selection {
+  background: color-mix(in srgb, var(--color-brand-500) 28%, transparent);
+  color: var(--color-navy-900);
 }
 
 /* Official Saudi Riyal symbol (SAMA, approved Feb 2025 / Unicode 17
@@ -96,6 +107,7 @@ body {
 
 /* Wrap .input in @layer components so Tailwind v4 padding utilities (pl-11, ps-11, pr-9) override its default padding instead of being overridden by unlayered CSS. */
 @layer components {
+
   /* Shared text-input look — form fields across checkout/account pages. */
   .input {
     width: 100%;

@@ -5,7 +5,7 @@ import { Languages } from "lucide-react";
 import { usePathname, useRouter } from "@/i18n/navigation";
 import { useSearchParams } from "next/navigation";
 
-export default function LanguageSwitcher({ variant = "dark" }: { variant?: "dark" | "light" }) {
+export default function LanguageSwitcher({ variant = "light" }: { variant?: "dark" | "light" }) {
   const t = useTranslations("nav");
   const locale = useLocale();
   const pathname = usePathname();

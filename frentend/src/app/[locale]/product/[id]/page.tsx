@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { Suspense } from "react";
 import { notFound } from "next/navigation";
 import { Gift, Star } from "lucide-react";
 import { getTranslations, setRequestLocale } from "next-intl/server";
@@ -75,18 +76,28 @@ async function getRelatedProducts(product: Product): Promise<Product[]> {
   return sameCategory.filter((p) => p.id !== product.id).slice(0, 8);
 }
 
+async function RelatedProductsSection({ product, title }: { product: Product; title: string }) {
+  const related = await getRelatedProducts(product);
+  if (related.length === 0) return null;
+
+  return (
+    <section className="mt-16">
+      <h2 className="mb-6 text-xl font-extrabold text-navy-900">{title}</h2>
+      <HomeSectionProducts products={related} />
+    </section>
+  );
+}
+
 export default async function ProductPage({ params }: { params: Promise<Params> }) {
   const { id, locale } = await params;
   setRequestLocale(locale);
-  const product = await getProduct(Number(id));
-  if (!product) notFound();
-
-  const [related, config, t, tNav] = await Promise.all([
-    getRelatedProducts(product),
+  const [product, config, t, tNav] = await Promise.all([
+    getProduct(Number(id)),
     getAppConfig(),
     getTranslations({ locale, namespace: "product" }),
     getTranslations({ locale, namespace: "nav" }),
   ]);
+  if (!product) notFound();
 
   const outOfStock = product.stock_status === "outofstock";
   const rating = Number(product.average_rating);
@@ -205,12 +216,9 @@ export default async function ProductPage({ params }: { params: Promise<Params> 
             </div>
           </div>
 
-          {related.length > 0 && (
-            <section className="mt-16">
-              <h2 className="mb-6 text-xl font-extrabold text-navy-900">{t("related")}</h2>
-              <HomeSectionProducts products={related} />
-            </section>
-          )}
+          <Suspense fallback={null}>
+            <RelatedProductsSection product={product} title={t("related")} />
+          </Suspense>
         </div>
         <RecentlyViewedSection excludeId={product.id} />
       </main>

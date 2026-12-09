@@ -46,22 +46,24 @@ Route::get('/home-departments', [HomeDepartmentController::class, 'index']);
 Route::get('/delivery-eligibility', [OrderController::class, 'deliveryEligibility']);
 
 // ── Auth & Phone OTP ─────────────────────────────────────────────────────────
-Route::post('/auth/login', [CustomerController::class, 'login']);
-Route::post('/otp/send', [OtpController::class, 'send']);
-Route::post('/otp/verify', [OtpController::class, 'verify']);
+Route::middleware('throttle:10,1')->group(function () {
+    Route::post('/auth/login', [CustomerController::class, 'login']);
+    Route::post('/otp/send', [OtpController::class, 'send']);
+    Route::post('/otp/verify', [OtpController::class, 'verify']);
+});
 
 // ── Customers ────────────────────────────────────────────────────────────────
-Route::get('/customers/find', [CustomerController::class, 'findByPhone']);
-Route::post('/customers', [CustomerController::class, 'createCustomer']);
+Route::get('/customers/find', [CustomerController::class, 'findByPhone'])->middleware('throttle:20,1');
+Route::post('/customers', [CustomerController::class, 'createCustomer'])->middleware('throttle:15,1');
 Route::put('/customers/{id}', [CustomerController::class, 'updateCustomer'])->whereNumber('id');
 Route::get('/customers/{id}', [CustomerController::class, 'getCustomer'])->whereNumber('id');
 
 // ── Wallet ───────────────────────────────────────────────────────────────────
 Route::get('/wallet/{id}', [CustomerController::class, 'walletBalance'])->whereNumber('id');
-Route::post('/wallet/{id}/credit', [CustomerController::class, 'walletCredit'])->whereNumber('id');
-Route::post('/wallet/{id}/debit', [CustomerController::class, 'walletDebit'])->whereNumber('id');
-Route::post('/wallet-topups/create', [WalletTopupController::class, 'create']);
-Route::get('/wallet-topups/{id}/status', [WalletTopupController::class, 'status']);
+Route::post('/wallet/{id}/credit', [CustomerController::class, 'walletCredit'])->whereNumber('id')->middleware('throttle:15,1');
+Route::post('/wallet/{id}/debit', [CustomerController::class, 'walletDebit'])->whereNumber('id')->middleware('throttle:15,1');
+Route::post('/wallet-topups/create', [WalletTopupController::class, 'create'])->middleware('throttle:15,1');
+Route::get('/wallet-topups/{id}/status', [WalletTopupController::class, 'status'])->whereNumber('id');
 
 // ── Orders & Coupons (Legacy app routes — now powered natively) ──────────────
 Route::post('/orders', [CustomerController::class, 'createOrder']);
@@ -100,7 +102,7 @@ Route::post('/fcm-token', [CustomerController::class, 'saveFcmToken']);
 Route::post('/app-installs', [AppInstallController::class, 'track']);
 
 // ── Abandoned Carts ──────────────────────────────────────────────────────────
-Route::post('/abandoned-cart', [AbandonedCartController::class, 'store']);
-Route::delete('/abandoned-cart/{phone}', [AbandonedCartController::class, 'destroy']);
-Route::post('/abandoned-cart/{cart}/convert', [AbandonedCartController::class, 'convertToOrder']);
-Route::patch('/abandoned-cart/{cart}/status', [AbandonedCartController::class, 'updateStatus']);
+Route::post('/abandoned-cart', [AbandonedCartController::class, 'store'])->middleware('throttle:30,1');
+Route::delete('/abandoned-cart/{phone}', [AbandonedCartController::class, 'destroy'])->middleware('throttle:30,1');
+Route::post('/abandoned-cart/{cart}/convert', [AbandonedCartController::class, 'convertToOrder'])->whereNumber('cart')->middleware(VerifyV2ApiKey::class);
+Route::patch('/abandoned-cart/{cart}/status', [AbandonedCartController::class, 'updateStatus'])->whereNumber('cart')->middleware(VerifyV2ApiKey::class);

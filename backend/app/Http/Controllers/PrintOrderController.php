@@ -9,6 +9,8 @@ class PrintOrderController extends Controller
 {
     public function __invoke(int $id): Response
     {
+        abort_unless(auth()->check(), 403);
+
         $order = Order::findOrFail($id);
         $html  = view('orders.print', compact('order'))->render();
 

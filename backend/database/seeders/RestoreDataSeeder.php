@@ -11,6 +11,11 @@ class RestoreDataSeeder extends Seeder
 {
     public function run(): void
     {
+        if (app()->isProduction()) {
+            $this->command?->error('RestoreDataSeeder is blocked in production to prevent deleting delivery_zones.');
+            return;
+        }
+
         // ─── مناطق التوصيل ────────────────────────────────────────────────────
         DB::table('delivery_zones')->delete(); // clear before re-insert
         DB::table('delivery_zones')->insert([

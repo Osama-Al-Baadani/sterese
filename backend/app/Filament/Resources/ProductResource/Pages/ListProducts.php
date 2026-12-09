@@ -10,14 +10,17 @@ use App\Filament\Imports\ProductUpdateImporter;
 use App\Filament\Resources\ProductResource;
 use App\Filament\Resources\ProductResource\Widgets\ProductStats;
 use App\Models\Product;
+use Filament\Actions\Action;
 use Filament\Actions\CreateAction;
 use Filament\Actions\ExportAction;
 use Filament\Actions\Exports\Enums\ExportFormat;
 use Filament\Actions\ImportAction;
+use Filament\Notifications\Notification;
 use Filament\Resources\Pages\ListRecords;
 use Filament\Schemas\Components\Tabs\Tab;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 
 class ListProducts extends ListRecords
 {
@@ -96,6 +99,36 @@ class ListProducts extends ListRecords
                 ->color('gray')
                 ->formats([ExportFormat::Csv])
                 ->exporter(ProductExporter::class),
+
+            Action::make('deleteAllProducts')
+                ->label('إفراغ كل المنتجات')
+                ->icon('heroicon-o-trash')
+                ->color('danger')
+                ->requiresConfirmation()
+                ->modalHeading('تأكيد إفراغ جميع المنتجات')
+                ->modalDescription('تحذير: سيتم حذف جميع المنتجات وروابطها نهائياً ولا يمكن التراجع عن هذه العملية.')
+                ->modalSubmitActionLabel('نعم، احذف كل المنتجات')
+                ->action(function (): void {
+                    $count = Product::count();
+
+                    DB::transaction(function (): void {
+                        DB::table('product_category')->delete();
+                        DB::table('product_tag')->delete();
+                        DB::table('product_variations')->delete();
+                        DB::table('products')->delete();
+                    });
+
+                    self::clearProductStatsCache();
+
+                    if (class_exists(\App\Support\StorefrontCache::class)) {
+                        \App\Support\StorefrontCache::bump();
+                    }
+
+                    Notification::make()
+                        ->title("تم إفراغ جميع المنتجات بنجاح ({$count} منتج)")
+                        ->success()
+                        ->send();
+                }),
 
             CreateAction::make()
                 ->label('+ إضافة منتج جديد')

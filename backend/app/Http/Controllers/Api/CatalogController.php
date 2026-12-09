@@ -315,9 +315,10 @@ class CatalogController extends Controller
                             ->orWhere('products.barcode', 'like', "%{$term}%")
                             ->orWhere('products.short_description', 'like', "%{$term}%")
                             ->orWhere('products.short_description_en', 'like', "%{$term}%")
-                            ->orWhereHas('categories', fn ($cq) => $cq
-                                ->where('categories.name', 'like', "%{$term}%")
-                                ->where('categories.name_en', 'like', "%{$term}%"));
+                            ->orWhereHas('categories', fn ($cq) => $cq->where(function ($catQ) use ($term) {
+                                $catQ->where('categories.name', 'like', "%{$term}%")
+                                    ->orWhere('categories.name_en', 'like', "%{$term}%");
+                            }));
                     });
                 }
             }

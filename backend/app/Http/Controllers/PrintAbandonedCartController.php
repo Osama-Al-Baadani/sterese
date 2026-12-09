@@ -9,6 +9,8 @@ class PrintAbandonedCartController extends Controller
 {
     public function __invoke(int $id): Response
     {
+        abort_unless(auth()->check(), 403);
+
         $cart = AbandonedCart::findOrFail($id);
         $html = view('abandoned-carts.print', compact('cart'))->render();
 

@@ -88,33 +88,48 @@ class PaymentController extends Controller
         // blocked the later, real webhook from ever being processed —
         // silently stranding a genuinely-charged order at 'pending' forever
         // with nothing surfaced anywhere.
-        if ($payment->paymob_transaction_id) {
-            return response()->json(['message' => 'تم المعالجة مسبقاً']);
-        }
         if ($pending) {
             return response()->json(['message' => 'قيد الانتظار']);
         }
 
-        $status = $success ? 'paid' : 'failed';
+        $processed = DB::transaction(function () use ($payment, $transactionId, $success, $obj) {
+            $locked = Payment::whereKey($payment->id)->lockForUpdate()->first();
+            if (!$locked || $locked->paymob_transaction_id) {
+                return null;
+            }
 
-        $payment->update([
-            'paymob_transaction_id' => $transactionId,
-            'status'                => $status,
-            'paymob_response'       => $obj,
-            'error_message'         => !$success
-                                        ? ($obj['data']['message'] ?? 'فشل الدفع')
-                                        : null,
-        ]);
+            $status = $success ? 'paid' : 'failed';
 
-        $order = $payment->order;
+            $locked->update([
+                'paymob_transaction_id' => $transactionId,
+                'status'                => $status,
+                'paymob_response'       => $obj,
+                'error_message'         => !$success
+                                            ? ($obj['data']['message'] ?? 'فشل الدفع')
+                                            : null,
+            ]);
 
-        if ($success) {
-            $this->debitOrderWallet($order);
-            $order->update(['status' => 'paid']);
-            $this->syncWooOrderStatus($order, 'processing');
-        } else {
-            $order->update(['status' => 'failed']);
-            $this->syncWooOrderStatus($order, 'failed');
+            $order = $locked->order;
+            if (!$order) {
+                return false;
+            }
+
+            if ($success) {
+                $this->debitOrderWallet($order);
+                $order->update(['status' => 'paid']);
+            } else {
+                $order->update(['status' => 'failed']);
+            }
+
+            return $order;
+        });
+
+        if ($processed === null) {
+            return response()->json(['message' => 'تم المعالجة مسبقاً']);
+        }
+
+        if ($processed instanceof Order) {
+            $this->syncWooOrderStatus($processed, $success ? 'processing' : 'failed');
         }
 
         return response()->json(['message' => 'تم']);
@@ -272,7 +287,12 @@ class PaymentController extends Controller
             $concatenated .= $value;
         }
 
-        $calculated = hash_hmac('sha512', $concatenated, config('services.paymob.hmac_secret'));
+        $secret = (string) config('services.paymob.hmac_secret', '');
+        if ($secret === '') {
+            return false;
+        }
+
+        $calculated = hash_hmac('sha512', $concatenated, $secret);
 
         return hash_equals($calculated, $receivedHmac);
     }

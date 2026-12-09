@@ -12,11 +12,16 @@ class AdminUserSeeder extends Seeder
      */
     public function run(): void
     {
+        if (app()->isProduction() && empty(env('ADMIN_DEFAULT_PASSWORD'))) {
+            $this->command?->warn('AdminUserSeeder skipped in production: set ADMIN_DEFAULT_PASSWORD in .env.');
+            return;
+        }
+
         \App\Models\User::firstOrCreate(
-            ['email' => 'admin@storeseco.com'],
+            ['email' => env('ADMIN_DEFAULT_EMAIL', 'admin@storeseco.com')],
             [
                 'name'     => 'Admin',
-                'password' => bcrypt('admin123'),
+                'password' => bcrypt(env('ADMIN_DEFAULT_PASSWORD', 'admin123')),
             ]
         );
     }

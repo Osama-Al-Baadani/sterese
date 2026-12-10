@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getCategorySections } from "@/lib/api";
+import { getCategories, getProducts } from "@/lib/api";
+import { childrenOf, descendantIds, hasProducts } from "@/lib/category-tree";
 
 export async function GET(req: NextRequest) {
   const sp = req.nextUrl.searchParams;
@@ -10,10 +11,27 @@ export async function GET(req: NextRequest) {
     return NextResponse.json([]);
   }
 
-  const sections = await getCategorySections(parentId, perPage);
-  return NextResponse.json(sections, {
-    headers: {
-      "Cache-Control": "no-store",
+  const categories = await getCategories();
+  const subcategories = childrenOf(categories, parentId).filter((c) => hasProducts(categories, c.id));
+
+  const sections = await Promise.all(
+    subcategories.map(async (c) => ({
+      category: c,
+      products: await getProducts({
+        category: descendantIds(categories, c.id).join(","),
+        orderby: "popularity",
+        order: "desc",
+        perPage,
+      }),
+    })),
+  );
+
+  return NextResponse.json(
+    sections.filter((s) => s.products.length > 0),
+    {
+      headers: {
+        "Cache-Control": "no-store",
+      },
     },
-  });
+  );
 }

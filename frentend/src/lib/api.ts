@@ -181,6 +181,7 @@ export interface ProductFilters {
   inStockOnly?: boolean;
   page?: number;
   perPage?: number;
+  fresh?: boolean;
 }
 
 export async function getProducts(filters: ProductFilters = {}): Promise<Product[]> {
@@ -204,7 +205,7 @@ export async function getProducts(filters: ProductFilters = {}): Promise<Product
         per_page: filters.perPage ?? 24,
       },
       // Search results change often and are cheap to refetch — skip ISR caching for them.
-      revalidate: filters.search ? false : 300,
+      revalidate: filters.search || filters.fresh ? false : 300,
     });
     const list = Array.isArray(data) ? data : [];
     const now = Date.now();

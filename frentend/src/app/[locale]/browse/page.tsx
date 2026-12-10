@@ -115,9 +115,9 @@ export default async function BrowsePage({
           page,
           perPage: PAGE_SIZE + 1,
         }),
-    showGrouped && subcategories.length > 0
+    showGrouped && directChildren.length > 0
       ? Promise.all(
-          subcategories.map(async (c) => ({
+          directChildren.map(async (c) => ({
             category: c,
             products: await getProducts({
               category: descendantIds(categories, c.id).join(","),

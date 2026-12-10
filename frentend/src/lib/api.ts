@@ -1,3 +1,4 @@
+import { cache } from "react";
 import { backendFetch } from "./backend";
 import { descendantIds } from "./category-tree";
 import type { AppConfig, Brand, Category, HomeDepartment, HomeSection, Product, StoreSettings } from "./types";
@@ -45,10 +46,18 @@ const EMPTY_APP_CONFIG: AppConfig = {
  * unreachable (e.g. a deploy in progress) — every read here fails soft
  * into an empty/default shape instead of crashing the page.
  */
-export async function getAppConfig(): Promise<AppConfig> {
+const MEM_TTL_MS = 60_000;
+let appConfigCache: { data: AppConfig; at: number } | null = null;
+let categoriesCache: { data: Category[]; at: number } | null = null;
+const productCache = new Map<number, { data: Product; at: number }>();
+
+export const getAppConfig = cache(async (): Promise<AppConfig> => {
+  if (appConfigCache && Date.now() - appConfigCache.at < MEM_TTL_MS) {
+    return appConfigCache.data;
+  }
   try {
     const data = await backendFetch<Record<string, unknown>>("app-config");
-    return {
+    const normalized: AppConfig = {
       webCarouselBanners: (data.webCarouselBanners as AppConfig["webCarouselBanners"]) ?? [],
       gridTileBanners: (data.gridTileBanners as AppConfig["gridTileBanners"]) ?? [],
       gridStackBanners: (data.gridStackBanners as AppConfig["gridStackBanners"]) ?? [],
@@ -60,19 +69,28 @@ export async function getAppConfig(): Promise<AppConfig> {
       policies: (data.policies as AppConfig["policies"]) ?? {},
       productQtyLimits: (data.productQtyLimits as AppConfig["productQtyLimits"]) ?? {},
     };
+    appConfigCache = { data: normalized, at: Date.now() };
+    return normalized;
   } catch {
-    return EMPTY_APP_CONFIG;
+    return appConfigCache?.data ?? EMPTY_APP_CONFIG;
   }
-}
+});
 
-export async function getCategories(): Promise<Category[]> {
+export const getCategories = cache(async (): Promise<Category[]> => {
+  if (categoriesCache && Date.now() - categoriesCache.at < MEM_TTL_MS) {
+    return categoriesCache.data;
+  }
   try {
     const data = await backendFetch<Category[]>("v2/categories", { v2Auth: true });
-    return Array.isArray(data) ? data : [];
+    const list = Array.isArray(data) ? data : [];
+    if (list.length > 0) {
+      categoriesCache = { data: list, at: Date.now() };
+    }
+    return list;
   } catch {
-    return [];
+    return categoriesCache?.data ?? [];
   }
-}
+});
 
 export async function getBrands(): Promise<Brand[]> {
   try {
@@ -188,7 +206,18 @@ export async function getProducts(filters: ProductFilters = {}): Promise<Product
       // Search results change often and are cheap to refetch — skip ISR caching for them.
       revalidate: filters.search ? false : 300,
     });
-    return Array.isArray(data) ? data : [];
+    const list = Array.isArray(data) ? data : [];
+    const now = Date.now();
+    for (const p of list) {
+      if (p && typeof p.id === "number") {
+        if (productCache.size >= 500) {
+          const firstKey = productCache.keys().next().value;
+          if (firstKey !== undefined) productCache.delete(firstKey);
+        }
+        productCache.set(p.id, { data: p, at: now });
+      }
+    }
+    return list;
   } catch {
     return [];
   }
@@ -223,10 +252,22 @@ export async function getAllProducts(
   return all;
 }
 
-export async function getProduct(id: number): Promise<Product | null> {
+export const getProduct = cache(async (id: number): Promise<Product | null> => {
+  const cached = productCache.get(id);
+  if (cached && Date.now() - cached.at < MEM_TTL_MS) {
+    return cached.data;
+  }
   try {
-    return await backendFetch<Product>(`v2/products/${id}`, { v2Auth: true });
+    const product = await backendFetch<Product>(`v2/products/${id}`, { v2Auth: true });
+    if (product) {
+      if (productCache.size >= 200) {
+        const firstKey = productCache.keys().next().value;
+        if (firstKey !== undefined) productCache.delete(firstKey);
+      }
+      productCache.set(id, { data: product, at: Date.now() });
+    }
+    return product;
   } catch {
     return null;
   }
-}
+});

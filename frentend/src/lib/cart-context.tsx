@@ -122,12 +122,12 @@ const cartStorage: PersistStorage<{ items: CartItem[] }> = {
   setItem: (name, val) => {
     try {
       localStorage.setItem(name, JSON.stringify(val.state.items));
-    } catch {}
+    } catch { }
   },
   removeItem: (name) => {
     try {
       localStorage.removeItem(name);
-    } catch {}
+    } catch { }
   },
 };
 
@@ -153,10 +153,10 @@ export const useCartStore = create<CartStoreState>()(
         set((s) => {
           const itemProduct: Product = variation
             ? {
-                ...product,
-                price: variation.price ?? product.price,
-                images: variation.image ? [{ src: variation.image }, ...product.images] : product.images,
-              }
+              ...product,
+              price: variation.price ?? product.price,
+              images: variation.image ? [{ src: variation.image }, ...product.images] : product.images,
+            }
             : product;
           const max = effectiveMaxQty(itemProduct, s.storeSettings, s.productQtyLimits);
           const vid = variation?.id ?? null;
@@ -164,17 +164,17 @@ export const useCartStore = create<CartStoreState>()(
 
           const next = exists
             ? s.items.map((i) =>
-                sameLine(i, product.id, vid) ? { ...i, quantity: Math.min(i.quantity + quantity, max) } : i,
-              )
+              sameLine(i, product.id, vid) ? { ...i, quantity: Math.min(i.quantity + quantity, max) } : i,
+            )
             : [
-                ...s.items,
-                {
-                  product: itemProduct,
-                  quantity: Math.min(quantity, max),
-                  variationId: variation?.id,
-                  variationLabel: variation?.label,
-                },
-              ];
+              ...s.items,
+              {
+                product: itemProduct,
+                quantity: Math.min(quantity, max),
+                variationId: variation?.id,
+                variationLabel: variation?.label,
+              },
+            ];
           return syncTotals(next, s.missingIds, s.changes);
         }),
 
@@ -187,16 +187,16 @@ export const useCartStore = create<CartStoreState>()(
             qty <= 0
               ? s.items.filter((i) => !sameLine(i, id, vid))
               : s.items.map((i) =>
-                  sameLine(i, id, vid)
-                    ? {
-                        ...i,
-                        quantity: Math.min(
-                          qty,
-                          effectiveMaxQty(i.product, s.storeSettings, s.productQtyLimits),
-                        ),
-                      }
-                    : i,
-                ),
+                sameLine(i, id, vid)
+                  ? {
+                    ...i,
+                    quantity: Math.min(
+                      qty,
+                      effectiveMaxQty(i.product, s.storeSettings, s.productQtyLimits),
+                    ),
+                  }
+                  : i,
+              ),
             s.missingIds,
             s.changes,
           ),
@@ -319,7 +319,7 @@ if (typeof window !== "undefined") {
           }));
         }
       })
-      .catch(() => {});
+      .catch(() => { });
   }, 0);
 }
 

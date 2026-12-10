@@ -261,7 +261,7 @@ export const getProduct = cache(async (id: number): Promise<Product | null> => {
   try {
     const product = await backendFetch<Product>(`v2/products/${id}`, { v2Auth: true });
     if (product) {
-      if (productCache.size >= 200) {
+      if (productCache.size >= 500) {
         const firstKey = productCache.keys().next().value;
         if (firstKey !== undefined) productCache.delete(firstKey);
       }

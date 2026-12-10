@@ -6,7 +6,6 @@ import {
   getHomeDepartments,
   getHomeSectionProducts,
   getHomeSections,
-  getStorefrontInit,
 } from "@/lib/api";
 import { hasProducts } from "@/lib/category-tree";
 import { localizedAlternates, localizedName } from "@/lib/i18n-helpers";
@@ -44,35 +43,22 @@ export default async function Home({
   const { locale } = await params;
   setRequestLocale(locale);
 
-  const [init, tHome] = await Promise.all([
-    getStorefrontInit(),
+  const [config, categories, departments, homeSecs, tHome] = await Promise.all([
+    getAppConfig(),
+    getCategories(),
+    getHomeDepartments(),
+    getHomeSections(),
     getTranslations({ locale, namespace: "home" }),
   ]);
 
-  let config = init?.appConfig;
-  let categories = init?.categories;
-  let departments = init?.departments;
-  let sectionsWithProducts = init?.sectionsWithProducts;
-
-  // Fallback if backend hasn't been updated with /v2/storefront-init yet
-  if (!config || !categories || !departments || !sectionsWithProducts) {
-    const [cfg, cats, depts, homeSecs] = await Promise.all([
-      getAppConfig(),
-      getCategories(),
-      getHomeDepartments(),
-      getHomeSections(),
-    ]);
-    config = cfg;
-    categories = cats;
-    departments = depts;
-    sectionsWithProducts = await Promise.all(
-      homeSecs.map(async (section) => ({
-        section,
-        products: await getHomeSectionProducts(section, cats),
-      })),
-    );
-    if (sectionsWithProducts.every((s) => s.products.length === 0)) {
-      const roots = cats.filter((c) => c.parent === 0 && hasProducts(cats, c.id));
+  let sectionsWithProducts = await Promise.all(
+    homeSecs.map(async (section) => ({
+      section,
+      products: await getHomeSectionProducts(section, categories),
+    })),
+  );
+  if (sectionsWithProducts.every((s) => s.products.length === 0)) {
+    const roots = categories.filter((c) => c.parent === 0 && hasProducts(categories, c.id));
       sectionsWithProducts = await Promise.all(
         roots.map(async (root) => {
           const section: HomeSection = {
@@ -91,10 +77,9 @@ export default async function Home({
             banners: [],
             banners_web: [],
           };
-          return { section, products: await getHomeSectionProducts(section, cats) };
+          return { section, products: await getHomeSectionProducts(section, categories) };
         }),
       );
-    }
   }
 
   // Localize section titles when viewing in English

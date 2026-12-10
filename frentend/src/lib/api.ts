@@ -67,6 +67,12 @@ export interface StorefrontInitPayload {
 }
 
 let lastGoodStorefrontInit: StorefrontInitPayload | null = null;
+let lastGoodStorefrontInitAt = 0;
+const STOREFRONT_INIT_TTL_MS = 60_000;
+
+const productMemoryCache = new Map<number, { data: Product; at: number }>();
+const PRODUCT_CACHE_TTL_MS = 60_000;
+const PRODUCT_CACHE_MAX = 200;
 
 /**
  * Single unified bootstrap fetch — grabs appConfig, categories, brands,
@@ -74,6 +80,9 @@ let lastGoodStorefrontInit: StorefrontInitPayload | null = null;
  * of 12-15 round-trips. Shared across Header, Footer, Metadata, Home, and Browse.
  */
 export const getStorefrontInit = cache(async (): Promise<StorefrontInitPayload | null> => {
+  if (lastGoodStorefrontInit && Date.now() - lastGoodStorefrontInitAt < STOREFRONT_INIT_TTL_MS) {
+    return lastGoodStorefrontInit;
+  }
   try {
     const raw = await backendFetch<{
       version?: string;
@@ -96,6 +105,7 @@ export const getStorefrontInit = cache(async (): Promise<StorefrontInitPayload |
       sectionsWithProducts: Array.isArray(raw.sectionsWithProducts) ? raw.sectionsWithProducts : [],
     };
     lastGoodStorefrontInit = payload;
+    lastGoodStorefrontInitAt = Date.now();
     return payload;
   } catch {
     return lastGoodStorefrontInit;
@@ -248,8 +258,20 @@ export async function getProducts(filters: ProductFilters = {}): Promise<Product
 }
 
 export const getProduct = cache(async (id: number): Promise<Product | null> => {
+  const cached = productMemoryCache.get(id);
+  if (cached && Date.now() - cached.at < PRODUCT_CACHE_TTL_MS) {
+    return cached.data;
+  }
   try {
-    return await backendFetch<Product>(`v2/products/${id}`, { v2Auth: true, revalidate: 180 });
+    const product = await backendFetch<Product>(`v2/products/${id}`, { v2Auth: true, revalidate: 180 });
+    if (product) {
+      if (productMemoryCache.size >= PRODUCT_CACHE_MAX) {
+        const firstKey = productMemoryCache.keys().next().value;
+        if (firstKey !== undefined) productMemoryCache.delete(firstKey);
+      }
+      productMemoryCache.set(id, { data: product, at: Date.now() });
+    }
+    return product;
   } catch {
     const fallback = await getProducts({ include: String(id), perPage: 1 });
     return fallback.find((p) => p.id === id) ?? null;

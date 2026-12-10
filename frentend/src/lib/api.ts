@@ -1,7 +1,5 @@
-import { cache } from "react";
 import { backendFetch } from "./backend";
 import { descendantIds } from "./category-tree";
-import { rememberVersion } from "./storefront-cache";
 import type { AppConfig, Brand, Category, HomeDepartment, HomeSection, Product, StoreSettings } from "./types";
 
 const DEFAULT_STORE_SETTINGS: StoreSettings = {
@@ -41,146 +39,83 @@ const EMPTY_APP_CONFIG: AppConfig = {
   productQtyLimits: {},
 };
 
-function normalizeAppConfig(data: Record<string, unknown> | null | undefined): AppConfig {
-  if (!data) return EMPTY_APP_CONFIG;
-  return {
-    webCarouselBanners: (data.webCarouselBanners as AppConfig["webCarouselBanners"]) ?? [],
-    gridTileBanners: (data.gridTileBanners as AppConfig["gridTileBanners"]) ?? [],
-    gridStackBanners: (data.gridStackBanners as AppConfig["gridStackBanners"]) ?? [],
-    promoCards: (data.promoCards as AppConfig["promoCards"]) ?? [],
-    promoBottomCards: (data.promoBottomCards as AppConfig["promoBottomCards"]) ?? [],
-    storeSettings: { ...DEFAULT_STORE_SETTINGS, ...(data.storeSettings as Partial<StoreSettings>) },
-    deliveryZones: (data.deliveryZones as AppConfig["deliveryZones"]) ?? [],
-    faqs: (data.faqs as AppConfig["faqs"]) ?? [],
-    policies: (data.policies as AppConfig["policies"]) ?? {},
-    productQtyLimits: (data.productQtyLimits as AppConfig["productQtyLimits"]) ?? {},
-  };
-}
-
-export interface StorefrontInitPayload {
-  version?: string;
-  appConfig: AppConfig;
-  categories: Category[];
-  brands: Brand[];
-  departments: HomeDepartment[];
-  sectionsWithProducts: { section: HomeSection; products: Product[] }[];
-}
-
-let lastGoodStorefrontInit: StorefrontInitPayload | null = null;
-let lastGoodStorefrontInitAt = 0;
-const STOREFRONT_INIT_TTL_MS = 60_000;
-
-const productMemoryCache = new Map<number, { data: Product; at: number }>();
-const PRODUCT_CACHE_TTL_MS = 60_000;
-const PRODUCT_CACHE_MAX = 200;
-
 /**
- * Single unified bootstrap fetch — grabs appConfig, categories, brands,
- * departments, and resolved homepage product sections in ONE request instead
- * of 12-15 round-trips. Shared across Header, Footer, Metadata, Home, and Browse.
+ * The site is only as good as the admin-managed content behind it, but it
+ * still has to render something reasonable if the backend is briefly
+ * unreachable (e.g. a deploy in progress) — every read here fails soft
+ * into an empty/default shape instead of crashing the page.
  */
-export const getStorefrontInit = cache(async (): Promise<StorefrontInitPayload | null> => {
-  if (lastGoodStorefrontInit && Date.now() - lastGoodStorefrontInitAt < STOREFRONT_INIT_TTL_MS) {
-    return lastGoodStorefrontInit;
-  }
+export async function getAppConfig(): Promise<AppConfig> {
   try {
-    const raw = await backendFetch<{
-      version?: string;
-      appConfig?: Record<string, unknown>;
-      categories?: Category[];
-      brands?: Brand[];
-      departments?: HomeDepartment[];
-      sectionsWithProducts?: { section: HomeSection; products: Product[] }[];
-    }>("v2/storefront-init", { v2Auth: true, revalidate: 180 });
-
-    const version = typeof raw.version === "string" ? raw.version : undefined;
-    rememberVersion(version);
-
-    const payload: StorefrontInitPayload = {
-      version,
-      appConfig: normalizeAppConfig(raw.appConfig),
-      categories: Array.isArray(raw.categories) ? raw.categories : [],
-      brands: Array.isArray(raw.brands) ? raw.brands : [],
-      departments: Array.isArray(raw.departments) ? raw.departments.filter((d) => d.id > 0) : [],
-      sectionsWithProducts: Array.isArray(raw.sectionsWithProducts) ? raw.sectionsWithProducts : [],
+    const data = await backendFetch<Record<string, unknown>>("app-config");
+    return {
+      webCarouselBanners: (data.webCarouselBanners as AppConfig["webCarouselBanners"]) ?? [],
+      gridTileBanners: (data.gridTileBanners as AppConfig["gridTileBanners"]) ?? [],
+      gridStackBanners: (data.gridStackBanners as AppConfig["gridStackBanners"]) ?? [],
+      promoCards: (data.promoCards as AppConfig["promoCards"]) ?? [],
+      promoBottomCards: (data.promoBottomCards as AppConfig["promoBottomCards"]) ?? [],
+      storeSettings: { ...DEFAULT_STORE_SETTINGS, ...(data.storeSettings as Partial<StoreSettings>) },
+      deliveryZones: (data.deliveryZones as AppConfig["deliveryZones"]) ?? [],
+      faqs: (data.faqs as AppConfig["faqs"]) ?? [],
+      policies: (data.policies as AppConfig["policies"]) ?? {},
+      productQtyLimits: (data.productQtyLimits as AppConfig["productQtyLimits"]) ?? {},
     };
-    lastGoodStorefrontInit = payload;
-    lastGoodStorefrontInitAt = Date.now();
-    return payload;
-  } catch {
-    return lastGoodStorefrontInit;
-  }
-});
-
-export const getAppConfig = cache(async (): Promise<AppConfig> => {
-  const init = await getStorefrontInit();
-  if (init) return init.appConfig;
-  try {
-    const data = await backendFetch<Record<string, unknown>>("app-config", { revalidate: 180 });
-    return normalizeAppConfig(data);
   } catch {
     return EMPTY_APP_CONFIG;
   }
-});
+}
 
-export const getCategories = cache(async (): Promise<Category[]> => {
-  const init = await getStorefrontInit();
-  if (init && init.categories.length > 0) return init.categories;
+export async function getCategories(): Promise<Category[]> {
   try {
-    const data = await backendFetch<Category[]>("v2/categories", { v2Auth: true, revalidate: 300 });
+    const data = await backendFetch<Category[]>("v2/categories", { v2Auth: true });
     return Array.isArray(data) ? data : [];
   } catch {
     return [];
   }
-});
+}
 
-export const getBrands = cache(async (): Promise<Brand[]> => {
-  const init = await getStorefrontInit();
-  if (init && init.brands.length > 0) return init.brands;
+export async function getBrands(): Promise<Brand[]> {
   try {
-    const data = await backendFetch<Brand[]>("v2/brands", { v2Auth: true, revalidate: 300 });
+    const data = await backendFetch<Brand[]>("v2/brands", { v2Auth: true });
     return Array.isArray(data) ? data : [];
   } catch {
     return [];
   }
-});
+}
 
-export const getHomeDepartments = cache(async (): Promise<HomeDepartment[]> => {
-  const init = await getStorefrontInit();
-  if (init) return init.departments;
+// Empty result means no admin curation yet — the homepage department grid
+// falls back to root categories only.
+export async function getHomeDepartments(): Promise<HomeDepartment[]> {
   try {
-    const data = await backendFetch<{ departments: HomeDepartment[] }>("home-departments", { revalidate: 180 });
+    const data = await backendFetch<{ departments: HomeDepartment[] }>("home-departments");
     const list = data.departments ?? [];
     return list.filter((d) => d.id > 0);
   } catch {
     return [];
   }
-});
+}
 
-export const getHomeSections = cache(async (): Promise<HomeSection[]> => {
+// Same admin-curated homepage blocks already live in the app — a product
+// carousel per section (category/tag/bestsellers/featured), each with its
+// own optional banner.
+export async function getHomeSections(): Promise<HomeSection[]> {
   try {
-    const data = await backendFetch<{ sections: HomeSection[] }>("home-sections", { revalidate: 180 });
+    const data = await backendFetch<{ sections: HomeSection[] }>("home-sections");
     return data.sections ?? [];
   } catch {
     return [];
   }
-});
+}
 
-export const getCategorySections = cache(
-  async (parentId: number, perPage = 8): Promise<{ category: Category; products: Product[] }[]> => {
-    try {
-      const data = await backendFetch<{ category: Category; products: Product[] }[]>("v2/category-sections", {
-        v2Auth: true,
-        query: { parent_id: parentId, per_page: perPage },
-        revalidate: 180,
-      });
-      return Array.isArray(data) ? data : [];
-    } catch {
-      return [];
-    }
-  },
-);
-
+/** Resolves a home section's actual product list — a manual product_ids
+ * pick always wins (matches the admin form: it's only offered as an
+ * override on top of category/tag sources), otherwise falls back to the
+ * section's source_type. A category source expands to its descendants too
+ * (same rule as /browse) — a parent category picked here otherwise shows
+ * nothing, since products sit on its leaf children. Out-of-stock products
+ * are excluded outright here (unlike /browse, which still lists them, just
+ * pushed last) — the homepage is a curated shop-window, not a search
+ * result, so there's no reason to promote something a customer can't buy. */
 export async function getHomeSectionProducts(section: HomeSection, categories: Category[]): Promise<Product[]> {
   if (section.product_ids.length > 0) {
     return getProducts({ include: section.product_ids.join(","), perPage: section.products_limit, inStockOnly: true });
@@ -216,6 +151,8 @@ export interface ProductFilters {
   tag?: string;
   brand?: string;
   search?: string;
+  /** Comma-separated product IDs — restricts results to exactly these
+   * products (e.g. for rendering a saved favorites list). */
   include?: string;
   orderby?: "popularity" | "date" | "price" | "sort_order";
   order?: "asc" | "desc";
@@ -226,7 +163,6 @@ export interface ProductFilters {
   inStockOnly?: boolean;
   page?: number;
   perPage?: number;
-  fresh?: boolean;
 }
 
 export async function getProducts(filters: ProductFilters = {}): Promise<Product[]> {
@@ -249,7 +185,8 @@ export async function getProducts(filters: ProductFilters = {}): Promise<Product
         page: filters.page ?? 1,
         per_page: filters.perPage ?? 24,
       },
-      revalidate: filters.search || filters.fresh ? false : 180,
+      // Search results change often and are cheap to refetch — skip ISR caching for them.
+      revalidate: filters.search ? false : 300,
     });
     return Array.isArray(data) ? data : [];
   } catch {
@@ -257,23 +194,39 @@ export async function getProducts(filters: ProductFilters = {}): Promise<Product
   }
 }
 
-export const getProduct = cache(async (id: number): Promise<Product | null> => {
-  const cached = productMemoryCache.get(id);
-  if (cached && Date.now() - cached.at < PRODUCT_CACHE_TTL_MS) {
-    return cached.data;
+/**
+ * Pulls the WHOLE catalog matching `filters`, one page at a time.
+ * sitemap.ts and the Google Merchant feed route both need every product
+ * rather than one page. Deliberately sequential, not concurrent, despite
+ * looking like the obvious thing to parallelize — measured directly
+ * against the production server (2 vCPUs, shared with PHP-FPM/MySQL/
+ * Meilisearch/this same Node process): firing requests concurrently made
+ * each one slower (contention on 2 cores), so 5-concurrent finished a
+ * batch in MORE wall-clock time than 5 sequential, not less. Sequential
+ * at ~0.35-0.5s/page was never the real problem — see next.config.ts's
+ * staticPageGenerationTimeout for the actual fix (the 60s default was
+ * just barely too tight for this catalog's ~174 pages, not a
+ * fundamentally slow fetch).
+ */
+export async function getAllProducts(
+  filters: Omit<ProductFilters, "page" | "perPage"> = {},
+  { maxPages = 300 }: { maxPages?: number } = {},
+): Promise<Product[]> {
+  const perPage = 100;
+  const all: Product[] = [];
+  for (let page = 1; page <= maxPages; page++) {
+    const products = await getProducts({ ...filters, perPage, page });
+    if (products.length === 0) break;
+    all.push(...products);
+    if (products.length < perPage) break;
   }
+  return all;
+}
+
+export async function getProduct(id: number): Promise<Product | null> {
   try {
-    const product = await backendFetch<Product>(`v2/products/${id}`, { v2Auth: true, revalidate: 180 });
-    if (product) {
-      if (productMemoryCache.size >= PRODUCT_CACHE_MAX) {
-        const firstKey = productMemoryCache.keys().next().value;
-        if (firstKey !== undefined) productMemoryCache.delete(firstKey);
-      }
-      productMemoryCache.set(id, { data: product, at: Date.now() });
-    }
-    return product;
+    return await backendFetch<Product>(`v2/products/${id}`, { v2Auth: true });
   } catch {
-    const fallback = await getProducts({ include: String(id), perPage: 1 });
-    return fallback.find((p) => p.id === id) ?? null;
+    return null;
   }
-});
+}

@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { getTranslations, setRequestLocale } from "next-intl/server";
-import { getAppConfig, getBrands, getCategories, getCategorySections, getProducts } from "@/lib/api";
+import { getAppConfig, getBrands, getCategories, getProducts } from "@/lib/api";
 import { childrenOf, descendantIds, hasProducts } from "@/lib/category-tree";
 import { localizedAlternates, localizedName, localizedPath } from "@/lib/i18n-helpers";
 import BrowseInteractive from "@/components/BrowseInteractive";
@@ -115,8 +115,18 @@ export default async function BrowsePage({
           page,
           perPage: PAGE_SIZE + 1,
         }),
-    showGrouped && selectedId !== null
-      ? getCategorySections(selectedId, 8)
+    showGrouped && subcategories.length > 0
+      ? Promise.all(
+          subcategories.map(async (c) => ({
+            category: c,
+            products: await getProducts({
+              category: descendantIds(categories, c.id).join(","),
+              orderby: "popularity",
+              order: "desc",
+              perPage: 8,
+            }),
+          })),
+        )
       : Promise.resolve([]),
   ]);
   const hasMore = fetched.length > PAGE_SIZE;

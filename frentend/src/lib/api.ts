@@ -56,7 +56,7 @@ export const getAppConfig = cache(async (): Promise<AppConfig> => {
     return appConfigCache.data;
   }
   try {
-    const data = await backendFetch<Record<string, unknown>>("app-config", { revalidate: 300 });
+    const data = await backendFetch<Record<string, unknown>>("app-config");
     const normalized: AppConfig = {
       webCarouselBanners: (data.webCarouselBanners as AppConfig["webCarouselBanners"]) ?? [],
       gridTileBanners: (data.gridTileBanners as AppConfig["gridTileBanners"]) ?? [],
@@ -81,7 +81,7 @@ export const getCategories = cache(async (): Promise<Category[]> => {
     return categoriesCache.data;
   }
   try {
-    const data = await backendFetch<Category[]>("v2/categories", { v2Auth: true, revalidate: 300 });
+    const data = await backendFetch<Category[]>("v2/categories", { v2Auth: true });
     const list = Array.isArray(data) ? data : [];
     if (list.length > 0) {
       categoriesCache = { data: list, at: Date.now() };
@@ -94,7 +94,7 @@ export const getCategories = cache(async (): Promise<Category[]> => {
 
 export async function getBrands(): Promise<Brand[]> {
   try {
-    const data = await backendFetch<Brand[]>("v2/brands", { v2Auth: true, revalidate: 300 });
+    const data = await backendFetch<Brand[]>("v2/brands", { v2Auth: true });
     return Array.isArray(data) ? data : [];
   } catch {
     return [];
@@ -105,7 +105,7 @@ export async function getBrands(): Promise<Brand[]> {
 // falls back to root categories only.
 export async function getHomeDepartments(): Promise<HomeDepartment[]> {
   try {
-    const data = await backendFetch<{ departments: HomeDepartment[] }>("home-departments", { revalidate: 300 });
+    const data = await backendFetch<{ departments: HomeDepartment[] }>("home-departments");
     const list = data.departments ?? [];
     return list.filter((d) => d.id > 0);
   } catch {
@@ -118,7 +118,7 @@ export async function getHomeDepartments(): Promise<HomeDepartment[]> {
 // own optional banner.
 export async function getHomeSections(): Promise<HomeSection[]> {
   try {
-    const data = await backendFetch<{ sections: HomeSection[] }>("home-sections", { revalidate: 300 });
+    const data = await backendFetch<{ sections: HomeSection[] }>("home-sections");
     return data.sections ?? [];
   } catch {
     return [];
@@ -259,7 +259,7 @@ export const getProduct = cache(async (id: number): Promise<Product | null> => {
     return cached.data;
   }
   try {
-    const product = await backendFetch<Product>(`v2/products/${id}`, { v2Auth: true, revalidate: 300 });
+    const product = await backendFetch<Product>(`v2/products/${id}`, { v2Auth: true });
     if (product) {
       if (productCache.size >= 500) {
         const firstKey = productCache.keys().next().value;

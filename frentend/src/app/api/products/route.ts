@@ -13,7 +13,7 @@ export async function GET(req: NextRequest) {
   if (ids) {
     // `fresh=1` (cart sync) skips the 300s data cache so a customer never
     // checks out at a price or stock level that changed minutes ago.
-    const products = await getProducts({ include: ids, perPage: 100, fresh: sp.get("fresh") === "1" });
+    const products = await getProducts({ include: ids, perPage: 100 });
     return NextResponse.json(products, sp.get("fresh") === "1" ? { headers: { "Cache-Control": "no-store" } } : undefined);
   }
 

@@ -3,64 +3,52 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
-use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Support\Str;
+use Spatie\Activitylog\LogOptions;
+use Spatie\Activitylog\Traits\LogsActivity;
 
 class Tag extends Model
 {
+    use LogsActivity;
+
+    public function getActivitylogOptions(): LogOptions
+    {
+        return LogOptions::defaults()
+            ->logFillable()
+            ->logOnlyDirty()
+            ->dontSubmitEmptyLogs()
+            ->useLogName('tag');
+    }
+
     protected $fillable = [
         'name',
         'name_en',
         'slug',
-        'is_active',
         'woo_tag_id',
-    ];
-
-    protected $casts = [
-        'is_active' => 'boolean',
     ];
 
     protected static function booted(): void
     {
-        static::saving(function (self $tag) {
-            $rawSlug = trim((string) ($tag->slug ?: ($tag->name_en ?: $tag->name)));
-            $tag->slug = static::uniqueSlug($rawSlug, $tag->exists ? $tag->id : null);
+        static::creating(function (Tag $tag) {
+            if (empty($tag->slug)) {
+                $tag->slug = static::generateUniqueSlug($tag->name);
+            }
         });
     }
 
-    public static function uniqueSlug(string $raw, ?int $ignoreId = null): string
+    public static function generateUniqueSlug(string $name): string
     {
-        $base = trim((string) preg_replace('/[^\p{Arabic}a-z0-9]+/iu', '-', mb_strtolower($raw)), '-');
-        if ($base === '') {
-            $base = 'tag-' . Str::lower(Str::random(6));
-        }
-
+        $base = Str::slug($name);
         $slug = $base;
-        $counter = 2;
-        while (
-            static::where('slug', $slug)
-                ->when($ignoreId, fn ($q) => $q->where('id', '!=', $ignoreId))
-                ->exists()
-        ) {
-            $slug = "{$base}-{$counter}";
-            $counter++;
+        $i = 1;
+        while (static::where('slug', $slug)->exists()) {
+            $slug = "{$base}-" . (++$i);
         }
-
         return $slug;
     }
 
-    public function products(): BelongsToMany
+    public function products()
     {
         return $this->belongsToMany(Product::class, 'product_tag');
-    }
-
-    public function toApiArray(): array
-    {
-        return [
-            'id'      => $this->id,
-            'name'    => $this->name,
-            'name_en' => $this->name_en,
-            'slug'    => $this->slug,
-        ];
     }
 }

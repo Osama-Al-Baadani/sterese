@@ -6,7 +6,7 @@ use Illuminate\Database\Eloquent\Model;
 
 class Policy extends Model
 {
-    protected $fillable = ['type', 'title', 'sections'];
+    protected $fillable = ['type', 'title', 'title_en', 'sections'];
 
     protected $casts = [
         'sections' => 'array',

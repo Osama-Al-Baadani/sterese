@@ -2,7 +2,9 @@ import Image from "next/image";
 import { Suspense } from "react";
 import { getLocale, getTranslations } from "next-intl/server";
 import { getAppConfig, getCategories } from "@/lib/api";
+import { buildCategoryIndex } from "@/lib/category-tree";
 import { localizedName } from "@/lib/i18n-helpers";
+import type { Category } from "@/lib/types";
 import { Link } from "@/i18n/navigation";
 import AccountIcon from "./AccountIcon";
 import CartIcon from "./CartIcon";
@@ -22,9 +24,31 @@ export default async function Header() {
     getLocale(),
   ]);
 
+  // Trim categories passed to client nav components (strip description/image/slug
+  // and drop empty branches) to avoid serializing tens of KB into every page's HTML.
+  const index = buildCategoryIndex(categories);
+  const slimCategories: Category[] = [];
+  const collectNav = (list: Category[]) => {
+    for (const c of list) {
+      slimCategories.push({
+        id: c.id,
+        name: c.name,
+        name_en: c.name_en,
+        slug: "",
+        parent: c.parent,
+        description: null,
+        image: null,
+        count: c.count,
+      });
+      const kids = index.getChildren(c.id);
+      if (kids.length > 0) collectNav(kids);
+    }
+  };
+  collectNav(index.roots);
+
   const searchKeywords = Array.from(
     new Set(
-      categories
+      slimCategories
         .filter((c) => c.count > 0)
         .sort((a, b) => b.count - a.count)
         .slice(0, 14)
@@ -61,7 +85,7 @@ export default async function Header() {
               </div>
             </Suspense>
 
-            <MobileCategoriesMenu categories={categories} locale={locale} />
+            <MobileCategoriesMenu categories={slimCategories} locale={locale} />
 
             <div className="hidden items-center gap-1 md:flex">
               <AccountIcon />
@@ -71,7 +95,7 @@ export default async function Header() {
           </div>
         </div>
 
-        <CategoryNavBar categories={categories} locale={locale} />
+        <CategoryNavBar categories={slimCategories} locale={locale} />
       </header>
 
       <MobileBottomNav />

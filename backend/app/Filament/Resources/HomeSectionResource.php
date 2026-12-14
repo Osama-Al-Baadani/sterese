@@ -2,15 +2,15 @@
 
 namespace App\Filament\Resources;
 
+use App\Filament\RelationManagers\ActivityLogRelationManager;
 use App\Filament\Resources\HomeSectionResource\Pages;
-use App\Models\BrandSetting;
 use App\Models\Category;
 use App\Models\HomeSection;
 use App\Models\Product;
 use App\Models\Tag;
+use Filament\Forms\Components\FileUpload;
 use Filament\Actions\DeleteAction;
 use Filament\Actions\EditAction;
-use Filament\Forms\Components\FileUpload;
 use Filament\Forms\Components\Repeater;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
@@ -27,168 +27,157 @@ class HomeSectionResource extends Resource
 {
     protected static ?string $model = HomeSection::class;
 
-    protected static string|\BackedEnum|null $navigationIcon   = 'heroicon-o-view-columns';
-    protected static ?string                 $navigationLabel  = 'أقسام الرئيسية';
-    protected static \UnitEnum|string|null   $navigationGroup  = 'واجهة المتجر والتطبيق';
-    protected static ?int                    $navigationSort   = 2;
-    protected static ?string                 $modelLabel       = 'قسم';
+    protected static string|\BackedEnum|null $navigationIcon  = 'heroicon-o-view-columns';
+    protected static ?string                 $navigationLabel = 'أقسام الرئيسية';
+    protected static \UnitEnum|string|null   $navigationGroup = 'واجهة التطبيق';
+    protected static ?int                    $navigationSort  = 1;
+    protected static ?string                 $modelLabel      = 'قسم';
     protected static ?string                 $pluralModelLabel = 'أقسام الصفحة الرئيسية';
 
     public static function form(Schema $form): Schema
     {
         return $form->components([
+
+            // ── Title + Icon ─────────────────────────────────────────────────
             Grid::make(2)->schema([
                 TextInput::make('title')
                     ->label('عنوان القسم')
                     ->required()
                     ->maxLength(100)
                     ->placeholder('مثال: ألبان ومعلبات'),
+                TextInput::make('title_en')
+                    ->label('العنوان بالإنجليزي (اختياري)')
+                    ->maxLength(100)
+                    ->placeholder('Example: Dairy & Canned Goods')
+                    ->helperText('يبقى يعرض العنوان العربي بالموقع الإنجليزي لين تعبّيه'),
                 TextInput::make('icon')
                     ->label('أيقونة (Emoji)')
                     ->maxLength(10)
-                    ->placeholder('مثال: 🥛'),
+                    ->placeholder('مثال: 🥛')
+                    ->helperText('اضغط Win + . لفتح لوحة الـ Emoji'),
             ]),
 
+            // ── Source type ───────────────────────────────────────────────────
             Select::make('source_type')
                 ->label('نوع مصدر المنتجات')
                 ->options([
-                    'category'    => 'قسم / تصنيف من المتجر',
+                    'category'    => 'تصنيف',
                     'tag'         => 'وسم (Tag)',
                     'bestsellers' => 'الأكثر مبيعاً',
                     'featured'    => 'المنتجات المميزة',
-                    'on_sale'     => '🔥 عروض وخصومات',
-                    'brand'       => '🏷️ براند معين',
                 ])
                 ->default('category')
                 ->required()
-                ->live(),
+                ->live()
+                ->helperText('اختر مصدر المنتجات لهذا القسم — كل الخيارات تُختار من كتالوج المنتجات بلوحة التحكم'),
 
+            // ── Category IDs (searchable, multiple) ───────────────────────────
             Select::make('source_ids')
-                ->label(fn ($get) => $get('source_type') === 'tag' ? 'اختر الوسوم (Tags)' : 'اختر القسم / التصنيفات (الرئيسية أو الفرعية)')
+                ->label('التصنيفات')
+                ->helperText('يمكنك اختيار أكثر من تصنيف')
                 ->multiple()
                 ->searchable()
-                ->preload()
-                ->visible(fn ($get) => in_array($get('source_type'), ['category', 'tag'], true))
-                ->dehydrated(fn ($get) => in_array($get('source_type'), ['category', 'tag'], true))
-                ->options(fn ($get) => $get('source_type') === 'tag'
-                    ? Tag::orderBy('name')->pluck('name', 'id')->toArray()
-                    : Category::with('parent')
-                        ->orderByRaw('CASE WHEN parent_id IS NULL THEN 0 ELSE 1 END ASC')
-                        ->orderBy('sort_order')
-                        ->orderBy('name')
-                        ->get()
-                        ->mapWithKeys(fn (Category $c) => [
-                            $c->id => $c->parent ? "↳ {$c->name} ({$c->parent->name})" : "📁 {$c->name} (قسم رئيسي)",
-                        ])
-                        ->toArray()),
+                ->visible(fn ($get) => $get('source_type') === 'category')
+                ->options(fn () => Category::where('is_active', true)->orderBy('name')->pluck('name', 'id')),
 
-            Select::make('source_slugs')
-                ->label('البراندات')
+            // ── Tag IDs (searchable, multiple) ────────────────────────────────
+            Select::make('source_ids')
+                ->label('الوسوم (Tags)')
+                ->helperText('يمكنك اختيار أكثر من وسم')
                 ->multiple()
                 ->searchable()
-                ->preload()
-                ->visible(fn ($get) => $get('source_type') === 'brand')
-                ->dehydrated(fn ($get) => $get('source_type') === 'brand')
-                ->options(fn () => BrandSetting::orderBy('name')->pluck('name', 'slug')->toArray()),
+                ->visible(fn ($get) => $get('source_type') === 'tag')
+                ->options(fn () => Tag::orderBy('name')->pluck('name', 'id')),
 
+            // ── Specific products override ─────────────────────────────────────
             Select::make('product_ids')
-                ->label('منتجات محددة يدوياً (اختياري)')
-                ->helperText('اتركه فارغاً لعرض منتجات المصدر تلقائياً')
+                ->label('منتجات محددة (اختياري)')
+                ->helperText('اتركه فارغاً لعرض منتجات التصنيف تلقائياً — أو اختر منتجات بعينها')
                 ->multiple()
                 ->searchable()
                 ->visible(fn ($get) => in_array($get('source_type'), ['category', 'tag']))
-                ->getSearchResultsUsing(fn (string $search) => Product::query()
-                    ->where('name', 'like', "%{$search}%")
-                    ->orWhere('sku', 'like', "%{$search}%")
-                    ->limit(30)
-                    ->pluck('name', 'id')
-                    ->toArray())
-                ->getOptionLabelsUsing(fn (array $values) => Product::query()
-                    ->whereIn('id', $values)
-                    ->pluck('name', 'id')
-                    ->toArray()),
+                ->options(fn () => Product::where('is_active', true)->orderBy('name')->pluck('name', 'id')),
 
-            Grid::make(2)->schema([
+            // ── Display settings ──────────────────────────────────────────────
+            Grid::make(3)->schema([
                 TextInput::make('sort_order')
-                    ->label('ترتيب القسم')
+                    ->label('ترتيب العرض')
                     ->numeric()
-                    ->default(0),
+                    ->default(0)
+                    ->helperText('الأصغر يظهر أولاً'),
                 TextInput::make('products_limit')
                     ->label('أقصى عدد منتجات')
                     ->numeric()
                     ->default(10)
                     ->minValue(4)
                     ->maxValue(30),
-                Select::make('sort_by')
-                    ->label('ترتيب المنتجات داخل القسم')
-                    ->options([
-                        'default'    => 'الافتراضي (الأكثر مبيعاً)',
-                        'newest'     => 'الأحدث أولاً',
-                        'price_asc'  => 'الأقل سعراً أولاً',
-                        'price_desc' => 'الأعلى سعراً أولاً',
-                    ])
-                    ->default('default')
-                    ->required(),
                 Toggle::make('visible')
-                    ->label('مرئي في المتجر والتطبيق')
+                    ->label('مرئي في التطبيق')
                     ->default(true),
             ]),
 
-            Section::make('بنرات القسم (للتطبيق والموقع)')
+            // ── Marketing banners ─────────────────────────────────────────────
+            Section::make('بنرات تسويقية (اختياري)')
+                ->description('تظهر أعلى القسم بالتناوب — لكل منصة بنراتها الخاصة بمقاسها المناسب — أضف أكثر من بنر لعرضهم بالتتابع، أو اتركه فارغاً إذا لم تُرد بنراً')
                 ->collapsed()
                 ->schema([
-                    Repeater::make('banners')
-                        ->relationship()
-                        ->label('')
-                        ->addActionLabel('+ إضافة بنر للقسم')
-                        ->orderColumn('sort_order')
-                        ->defaultItems(0)
-                        ->collapsible()
+                    Repeater::make('banners_app')
+                        ->label('بنرات التطبيق')
                         ->schema([
-                            Grid::make(3)->schema([
-                                Select::make('platform')
-                                    ->label('منصة العرض')
-                                    ->options([
-                                        'both' => 'التطبيق والموقع معاً',
-                                        'app'  => 'تطبيق الجوال فقط',
-                                        'web'  => 'الموقع الإلكتروني فقط',
-                                    ])
-                                    ->default('both')
-                                    ->required(),
+                            FileUpload::make('url')
+                                ->label('صورة البنر')
+                                ->image()
+                                ->disk('public')
+                                ->directory('home-sections/app')
+                                ->acceptedFileTypes(['image/jpeg', 'image/png', 'image/webp'])
+                                ->maxSize(2048)
+                                // No client-side crop/resize here — see BannerResource's
+                                // identical note: imageResizeMode + imageCropAspectRatio +
+                                // imageResizeTargetWidth/Height together make the browser
+                                // re-encode the upload as a canvas Blob with no usable
+                                // filename/extension, which breaks Livewire's temp-upload
+                                // path (League\Flysystem\UnableToRetrieveMetadata) or, short
+                                // of that, rejects a near-but-not-exact resize against the
+                                // strict dimensions:ratio validation imageCropAspectRatio()
+                                // adds — which is exactly the "invalid image dimensions"
+                                // error reported here. Admins size images before upload.
+                                ->required(),
+                            TextInput::make('link')
+                                ->label('الرابط عند الضغط (اختياري)')
+                                ->placeholder('/browse?category=123')
+                                ->maxLength(300),
+                        ])
+                        ->columns(1)
+                        ->addActionLabel('إضافة بنر')
+                        ->reorderableWithButtons()
+                        ->collapsed()
+                        ->itemLabel(fn (array $state): ?string => 'بنر تطبيق')
+                        ->helperText('مقاس بنر التطبيق: 1200×500 — يناسب شاشة الجوال'),
 
-                                FileUpload::make('image_path')
-                                    ->label('ارفع صورة البنر')
-                                    ->image()
-                                    ->disk('public')
-                                    ->directory('home-section-banners')
-                                    ->maxSize(10240),
-
-                                TextInput::make('external_url')
-                                    ->label('أو رابط صورة خارجي')
-                                    ->url()
-                                    ->placeholder('https://...'),
-                            ]),
-
-                            Grid::make(2)->schema([
-                                Select::make('link_type')
-                                    ->label('نوع الرابط')
-                                    ->options([
-                                        'none'     => 'بدون رابط',
-                                        'category' => 'قسم / تصنيف',
-                                        'brand'    => 'براند',
-                                        'tag'      => 'وسم (Tag)',
-                                        'search'   => 'بحث عن كلمة',
-                                    ])
-                                    ->default('none')
-                                    ->live()
-                                    ->required(),
-
-                                TextInput::make('link_value')
-                                    ->label('قيمة الرابط (رقم القسم / الوسم / Slug البراند / كلمة البحث)')
-                                    ->visible(fn ($get) => $get('link_type') !== 'none'),
-                            ]),
-                        ]),
+                    Repeater::make('banners_web')
+                        ->label('بنرات الموقع')
+                        ->schema([
+                            FileUpload::make('url')
+                                ->label('صورة البنر')
+                                ->image()
+                                ->disk('public')
+                                ->directory('home-sections/web')
+                                ->acceptedFileTypes(['image/jpeg', 'image/png', 'image/webp'])
+                                ->maxSize(2048)
+                                ->required(),
+                            TextInput::make('link')
+                                ->label('الرابط عند الضغط (اختياري)')
+                                ->placeholder('/browse?category=123')
+                                ->maxLength(300),
+                        ])
+                        ->columns(1)
+                        ->addActionLabel('إضافة بنر')
+                        ->reorderableWithButtons()
+                        ->collapsed()
+                        ->itemLabel(fn (array $state): ?string => 'بنر موقع')
+                        ->helperText('مقاس بنر الموقع: 1600×400 — عريض ليناسب شاشات سطح المكتب'),
                 ]),
+
         ]);
     }
 
@@ -196,23 +185,45 @@ class HomeSectionResource extends Resource
     {
         return $table
             ->columns([
-                TextColumn::make('sort_order')->label('#')->sortable()->width(50),
-                TextColumn::make('icon')->label('')->width(40),
-                TextColumn::make('title')->label('القسم')->searchable()->weight('bold'),
+                TextColumn::make('sort_order')
+                    ->label('#')
+                    ->sortable()
+                    ->width(50),
+                TextColumn::make('icon')
+                    ->label('')
+                    ->width(40),
+                TextColumn::make('title')
+                    ->label('القسم')
+                    ->searchable()
+                    ->weight('bold'),
                 TextColumn::make('source_type')
-                    ->label('المصدر')
+                    ->label('النوع')
                     ->formatStateUsing(fn ($state) => match ($state) {
                         'category'    => 'تصنيف',
                         'tag'         => 'وسم',
                         'bestsellers' => 'الأكثر مبيعاً',
                         'featured'    => 'مميزة',
-                        'on_sale'     => 'عروض',
-                        'brand'       => 'براند',
                         default       => $state,
                     })
                     ->badge(),
-                TextColumn::make('products_limit')->label('الحد')->suffix(' منتج'),
-                IconColumn::make('visible')->label('مرئي')->boolean(),
+                TextColumn::make('source_ids')
+                    ->label('التصنيفات')
+                    ->formatStateUsing(function ($state) {
+                        if (! is_array($state) || empty($state)) return '—';
+                        return count($state) . ' تصنيف';
+                    }),
+                TextColumn::make('product_ids')
+                    ->label('منتجات مختارة')
+                    ->formatStateUsing(function ($state) {
+                        if (! is_array($state) || empty($state)) return 'تلقائي';
+                        return count($state) . ' منتج';
+                    }),
+                TextColumn::make('products_limit')
+                    ->label('الحد')
+                    ->suffix(' منتج'),
+                IconColumn::make('visible')
+                    ->label('مرئي')
+                    ->boolean(),
             ])
             ->defaultSort('sort_order')
             ->reorderable('sort_order')
@@ -220,6 +231,13 @@ class HomeSectionResource extends Resource
                 EditAction::make()->label('تعديل'),
                 DeleteAction::make()->label('حذف'),
             ]);
+    }
+
+    public static function getRelations(): array
+    {
+        return [
+            ActivityLogRelationManager::class,
+        ];
     }
 
     public static function getPages(): array

@@ -3,10 +3,13 @@
 namespace App\Filament\Pages;
 
 use App\Models\AppSetting;
+use App\Models\Coupon;
+use App\Models\Product;
 use App\Services\FcmService;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Toggle;
+use Filament\Schemas\Components\Utilities\Set;
 use Filament\Forms\Concerns\InteractsWithForms;
 use Filament\Forms\Contracts\HasForms;
 use Filament\Notifications\Notification;
@@ -19,16 +22,27 @@ class StoreSettings extends Page implements HasForms
 {
     use InteractsWithForms;
 
-    protected static string|\BackedEnum|null $navigationIcon = 'heroicon-o-cog-6-tooth';
+    protected static string|\BackedEnum|null $navigationIcon  = 'heroicon-o-cog-6-tooth';
+    protected static \UnitEnum|string|null $navigationGroup = 'الإعدادات';
     protected static ?string $navigationLabel = 'إعدادات المتجر';
     protected static ?string $title           = 'إعدادات المتجر';
-    protected static ?int    $navigationSort  = 10;
+    protected static ?int    $navigationSort  = 1;
     protected string $view = 'filament.pages.store-settings';
+
+    // Shield already generates View:StoreSettings for this page (it shows up
+    // in the permission list), but nothing ever actually checked it — the
+    // page was open to any authenticated panel user regardless of role,
+    // found while testing the new narrow driver/product-checker roles.
+    public static function canAccess(): bool
+    {
+        return auth()->user()?->can('View:StoreSettings') ?? false;
+    }
 
     // form fields
     public float  $delivery_fee            = 25.0;
     public float  $free_shipping_threshold = 100.0;
     public float  $min_order_value         = 35.0;
+    public int    $free_delivery_first_orders_count = 5;
     public string $whatsapp_phone          = '';
     public string $support_phone           = '';
     public string $support_email           = '';
@@ -59,6 +73,13 @@ class StoreSettings extends Page implements HasForms
     public bool   $cod_fee_enabled                   = false;
     public float  $cod_fee_amount                    = 0.0;
 
+    // Referral ("دعوة صديق") — off, zero reward by default; no policy has
+    // been decided yet. Flip referral_enabled on and set real amounts here
+    // whenever that's settled — no app update needed either way.
+    public bool   $referral_enabled           = false;
+    public float  $referral_reward_referrer   = 0.0;
+    public float  $referral_reward_referred   = 0.0;
+
     // Welcome Offer
     public bool   $welcome_offer_active              = false;
     public string $welcome_offer_type                = 'discount';
@@ -74,7 +95,7 @@ class StoreSettings extends Page implements HasForms
     public bool   $promo_popup_active         = false;
     public string $promo_popup_title          = '';
     public string $promo_popup_description    = '';
-    public string $promo_popup_coupon_code    = '';
+    public ?string $promo_popup_coupon_code   = null;
     public string $promo_popup_expires_label  = '';
     public string $promo_popup_image          = '';
 
@@ -83,6 +104,7 @@ class StoreSettings extends Page implements HasForms
         $s = AppSetting::current();
         $data = $s->only([
             'delivery_fee', 'free_shipping_threshold', 'min_order_value',
+            'free_delivery_first_orders_count',
             'whatsapp_phone', 'support_phone', 'support_email',
             'working_hours_weekday', 'working_hours_friday',
             'announcement_active', 'announcement_text',
@@ -92,9 +114,9 @@ class StoreSettings extends Page implements HasForms
             'free_delivery_near_branch_enabled', 'branch_lat', 'branch_lng', 'free_delivery_radius_km',
             'near_branch_delivery_fee', 'near_branch_free_threshold',
             'cod_enabled', 'cod_fee_enabled', 'cod_fee_amount',
+            'referral_enabled', 'referral_reward_referrer', 'referral_reward_referred',
             'welcome_offer_active', 'welcome_offer_type',
-            'welcome_offer_discount_percent', 'welcome_offer_discount_amount',
-            'welcome_offer_discount_min_order',
+            'welcome_offer_discount_percent', 'welcome_offer_discount_amount', 'welcome_offer_discount_min_order',
             'welcome_offer_expiry_days',
             'welcome_offer_gift_product_id', 'welcome_offer_gift_product_name', 'welcome_offer_gift_image',
             'promo_popup_active', 'promo_popup_title', 'promo_popup_description',
@@ -117,12 +139,10 @@ class StoreSettings extends Page implements HasForms
     {
         return $form->components([
 
-            Section::make('🚚 أسعار التوصيل')
-                ->description('هذي إعدادات احتياطية فقط — تُستخدم للعميل فقط إذا مدينته/منطقته ما تطابق أي "منطقة توصيل" مفعّلة بصفحة "مناطق التوصيل". إذا عندك منطقة توصيل مفعّلة تغطي عملاءك (مثل الرياض)، فسعرها هو الفعلي المطبّق فعليًا، مو السعر هنا.')
-                ->schema([
+            Section::make('🚚 أسعار التوصيل')->schema([
                 Grid::make(3)->schema([
                     TextInput::make('delivery_fee')
-                        ->label('سعر التوصيل الأساسي (ر.س) — احتياطي')
+                        ->label('سعر التوصيل الأساسي (ر.س)')
                         ->numeric()->minValue(0)->required(),
                     TextInput::make('free_shipping_threshold')
                         ->label('حد الشحن المجاني (ر.س)')
@@ -132,44 +152,41 @@ class StoreSettings extends Page implements HasForms
                         ->label('الحد الأدنى للطلب (ر.س)')
                         ->numeric()->minValue(0)->required(),
                 ]),
+                TextInput::make('free_delivery_first_orders_count')
+                    ->label('توصيل مجاني لأول (عدد) طلبات لكل عميل')
+                    ->numeric()->integer()->minValue(0)->required()
+                    ->helperText('يُطبَّق على أول هذا العدد من الطلبات الناجحة لكل رقم جوال، بغض النظر عن المنطقة أو القرب من الفرع — اتركه 0 لتعطيل العرض'),
             ]),
 
             Section::make('🚴 التوصيل القريب من الفرع')->schema([
                 Toggle::make('free_delivery_near_branch_enabled')
                     ->label('تفعيل توصيل خاص للمناطق القريبة من الفرع')
-                    ->helperText('يُطبَّق فقط على العملاء اللي يحددون موقعهم عبر الخريطة عند الطلب — يظهر في التطبيق باسم "توصيل قريب"')
+                    ->helperText('يُطبَّق فقط على العملاء اللي يحددون موقعهم (GPS) عند الطلب')
                     ->live(),
                 Grid::make(4)->schema([
                     TextInput::make('branch_lat')
                         ->label('خط عرض الفرع (Latitude)')
-                        ->numeric()
-                        ->required()
+                        ->numeric()->required()
                         ->helperText('مثال: 24.598000'),
                     TextInput::make('branch_lng')
                         ->label('خط طول الفرع (Longitude)')
-                        ->numeric()
-                        ->required()
+                        ->numeric()->required()
                         ->helperText('مثال: 46.639308'),
                     TextInput::make('free_delivery_radius_km')
                         ->label('نصف القطر (كم)')
-                        ->numeric()
-                        ->minValue(0)
-                        ->required()
+                        ->numeric()->minValue(0)->required()
                         ->suffix('كم'),
                     TextInput::make('near_branch_delivery_fee')
                         ->label('رسوم التوصيل القريب (ر.س)')
-                        ->numeric()
-                        ->minValue(0)
-                        ->required()
+                        ->numeric()->minValue(0)->required()
                         ->suffix('ر.س')
                         ->helperText('اتركه 0 ليكون التوصيل مجاناً بالكامل'),
                 ])->visible(fn ($get) => $get('free_delivery_near_branch_enabled')),
                 TextInput::make('near_branch_free_threshold')
                     ->label('التوصيل القريب يصير مجاني فوق (ر.س)')
-                    ->numeric()
-                    ->minValue(0)
+                    ->numeric()->minValue(0)
                     ->suffix('ر.س')
-                    ->helperText('حد خاص بالنطاق القريب فقط (منفصل عن "حد الشحن المجاني" العام) — اتركه فارغاً لتطبيق رسوم التوصيل القريب دائماً بغض النظر عن قيمة الطلب')
+                    ->helperText('حد خاص بالنطاق القريب فقط (منفصل عن "حد الشحن المجاني" العام) — اتركه فارغاً لتطبيق رسوم التوصيل القريب دائماً')
                     ->visible(fn ($get) => $get('free_delivery_near_branch_enabled')),
             ]),
 
@@ -189,6 +206,25 @@ class StoreSettings extends Page implements HasForms
                         ->suffix('ر.س')
                         ->visible(fn ($get) => $get('cod_fee_enabled')),
                 ])->visible(fn ($get) => $get('cod_enabled')),
+            ]),
+
+            Section::make('🤝 دعوة صديق')->schema([
+                Toggle::make('referral_enabled')
+                    ->label('تفعيل ميزة دعوة صديق')
+                    ->helperText('كل عميل عنده كود دعوة خاص فيه تلقائياً — هذا المفتاح يتحكم بس بظهور شاشة الدعوة بالتطبيق')
+                    ->live(),
+                Grid::make(2)->schema([
+                    TextInput::make('referral_reward_referrer')
+                        ->label('مكافأة صاحب كود الدعوة (ر.س)')
+                        ->numeric()->minValue(0)->required()
+                        ->suffix('ر.س')
+                        ->helperText('تُضاف لمحفظته أول ما صديقه يستخدم الكود — اتركها 0 بدون مكافأة'),
+                    TextInput::make('referral_reward_referred')
+                        ->label('مكافأة الصديق المدعو (ر.س)')
+                        ->numeric()->minValue(0)->required()
+                        ->suffix('ر.س')
+                        ->helperText('تُضاف لمحفظة الصديق الجديد عند استخدام الكود — اتركها 0 بدون مكافأة'),
+                ])->visible(fn ($get) => $get('referral_enabled')),
             ]),
 
             Section::make('📞 معلومات التواصل')->schema([
@@ -238,10 +274,11 @@ class StoreSettings extends Page implements HasForms
                 ]),
                 Grid::make(2)->schema([
                     Select::make('gift_product_id')
-                        ->label('منتج الهدية المجانية')
+                        ->label('منتج الهدية')
+                        ->options(fn () => Product::pluck('name', 'id'))
                         ->searchable()
-                        ->options(fn () => \App\Models\Product::orderBy('name')->limit(100)->pluck('name', 'id')->toArray())
-                        ->helperText('اختر المنتج الذي يُضاف كهدية مجانية من كتالوج المتجر'),
+                        ->required()
+                        ->helperText('يُختار من كتالوج المنتجات المحلي'),
                     TextInput::make('gift_min_amount')
                         ->label('الحد الأدنى للسلة (ر.س)')
                         ->numeric()
@@ -306,10 +343,17 @@ class StoreSettings extends Page implements HasForms
 
                 // Gift fields
                 Grid::make(3)->schema([
-                    TextInput::make('welcome_offer_gift_product_id')
-                        ->label('ID منتج الهدية (WooCommerce)')
-                        ->numeric()->minValue(1)
-                        ->helperText('رقم المنتج من لوحة WooCommerce'),
+                    Select::make('welcome_offer_gift_product_id')
+                        ->label('منتج الهدية')
+                        ->options(fn () => Product::pluck('name', 'id'))
+                        ->searchable()
+                        ->live()
+                        ->afterStateUpdated(function ($state, Set $set) {
+                            $product = Product::find($state);
+                            $set('welcome_offer_gift_product_name', $product?->name);
+                            $set('welcome_offer_gift_image', $product?->main_image_url);
+                        })
+                        ->helperText('يُختار من كتالوج المنتجات المحلي — تعبّي الاسم والصورة تلقائياً وتقدر تعدّلهم'),
                     TextInput::make('welcome_offer_gift_product_name')
                         ->label('اسم المنتج')
                         ->placeholder('مثال: عطر رجالي 50ml')
@@ -340,11 +384,11 @@ class StoreSettings extends Page implements HasForms
                         ->maxLength(150),
                 ])->visible(fn ($get) => $get('promo_popup_active')),
                 Grid::make(3)->schema([
-                    TextInput::make('promo_popup_coupon_code')
+                    Select::make('promo_popup_coupon_code')
                         ->label('كود الخصم')
-                        ->placeholder('مثال: SUMMER20')
-                        ->maxLength(50)
-                        ->helperText('العميل يضغط لنسخه'),
+                        ->options(fn () => Coupon::where('is_active', true)->pluck('code', 'code'))
+                        ->searchable()
+                        ->helperText('يجب اختيار كوبون موجود فعلاً من صفحة "كوبونات الخصم" — العميل يضغط لنسخه'),
                     TextInput::make('promo_popup_expires_label')
                         ->label('نص الصلاحية (اختياري)')
                         ->placeholder('مثال: ينتهي 30 يونيو')

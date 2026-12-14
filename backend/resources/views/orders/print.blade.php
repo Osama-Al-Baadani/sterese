@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>طلب رقم #{{ $order->woo_order_id ?? $order->id }}</title>
+<title>طلب رقم #{{ $order->woo_order_id ?? $order->order_number }}</title>
 <script src="https://cdn.jsdelivr.net/npm/jsbarcode@3.11.6/dist/JsBarcode.all.min.js"></script>
 <style>
   * { margin: 0; padding: 0; box-sizing: border-box; }
@@ -22,6 +22,7 @@
   .status-paid    { background: #dcfce7; color: #166534; }
   .status-pending { background: #fef9c3; color: #854d0e; }
   .status-failed  { background: #fee2e2; color: #991b1b; }
+  .status-cod     { background: #dbeafe; color: #1e40af; }
 
   /* Sections */
   .section { margin-bottom: 18px; }
@@ -38,6 +39,9 @@
   tbody td { padding: 8px 10px; border-bottom: 1px solid #f3f4f6; font-size: 12px; vertical-align: middle; }
   tbody tr:last-child td { border-bottom: none; }
   .product-img { width: 44px; height: 44px; object-fit: contain; border-radius: 6px; border: 1px solid #e5e7eb; }
+  .product-img-wrap { position: relative; width: 44px; height: 44px; }
+  .bundle-badge { position: absolute; top: -6px; right: -6px; background: linear-gradient(135deg,#10b981,#059669); color: #fff; font-size: 9px; font-weight: 800; padding: 1px 5px; border-radius: 5px; box-shadow: 0 1px 3px rgba(0,0,0,.25); }
+  .bundle-badge-inline { display: inline-block; background: linear-gradient(135deg,#10b981,#059669); color: #fff; font-size: 10px; font-weight: 800; padding: 1px 6px; border-radius: 5px; margin-inline-start: 6px; }
   .product-name { font-weight: 600; color: #111; }
   .product-sku  { font-size: 11px; color: #9ca3af; margin-top: 2px; }
   .product-barcode { margin-top: 6px; }
@@ -73,33 +77,28 @@
       <p>storeseco.com</p>
     </div>
     <div class="order-meta">
-      <div class="order-num">طلب # {{ $order->woo_order_id ?? $order->id }}</div>
+      <div class="order-num">طلب # {{ $order->woo_order_id ?? $order->order_number }}</div>
       <div class="order-date">{{ $order->created_at?->format('d/m/Y H:i') }}</div>
       @php
-        $paymentMethodMap = [
-          'cash_on_delivery' => 'الدفع عند الاستلام',
-          'cod'              => 'دفع بالمحفظة الرقمية',
-          'card'             => 'الدفع الإلكتروني (بطاقة)',
-          'paymob'           => 'بطاقة عبر PayMob',
+        $payStatusMap = [
+          'paid'    => ['مدفوع', 'paid'],
+          'pending' => ['قيد الانتظار', 'pending'],
+          'failed'  => ['فشل الدفع', 'failed'],
+          'cod'     => ['الدفع عند الاستلام', 'cod'],
         ];
-        $paymentMethodLabel = $paymentMethodMap[$order->payment_method] ?? ($order->payment_method ?: '—');
-        $isCod = $order->payment_method === 'cash_on_delivery';
-
-        // COD cash is only ever collected on delivery, so 'pending' here just
-        // means "not yet collected" — it isn't a stalled/failed payment the
-        // way the same status is for a card order, so it gets its own label
-        // and a neutral color instead of reading like something went wrong.
-        $payStatusMap = ['paid' => ['مدفوع','paid'], 'pending' => ['انتظار الدفع','pending'], 'failed' => ['فاشل','failed']];
-        [$payLabel, $payClass] = $isCod && $order->status === 'pending'
-          ? ['الدفع عند الاستلام', 'pending']
-          : ($payStatusMap[$order->status] ?? [$order->status, 'pending']);
+        [$payLabel, $payClass] = $payStatusMap[$order->status] ?? [$order->status, 'pending'];
+        $paymentMethodLabel = $order->payment_method === 'cod' ? 'الدفع عند الاستلام' : 'بطاقة بنكية';
         $deliveryMap = [
-          'pending'   => ['⏳ في الانتظار',  'pending'],
-          'confirmed' => ['✅ تم التأكيد',   'paid'],
-          'preparing' => ['📦 جارٍ التحضير', 'pending'],
-          'shipped'   => ['🚚 في الطريق',   'pending'],
-          'delivered' => ['🎉 تم التسليم',   'paid'],
-          'cancelled' => ['❌ ملغي',         'failed'],
+          'pending'                    => ['⏳ في الانتظار',          'pending'],
+          'confirmed'                  => ['✅ تم التأكيد',           'paid'],
+          'picking'                    => ['🧺 جارٍ التجهيز',          'pending'],
+          'qc_review'                  => ['🔍 مراجعة الجودة',         'pending'],
+          'awaiting_customer_approval' => ['📲 بانتظار موافقة العميل', 'pending'],
+          'ready_for_dispatch'         => ['🚛 جاهز للتوصيل',          'paid'],
+          'preparing'                  => ['📦 جارٍ التحضير',          'pending'],
+          'shipped'                    => ['🚚 في الطريق',            'pending'],
+          'delivered'                  => ['🎉 تم التسليم',           'paid'],
+          'cancelled'                  => ['❌ ملغي',                 'failed'],
         ];
         [$deliveryLabel, $deliveryClass] = $deliveryMap[$order->delivery_status ?? ''] ?? ['—', 'pending'];
       @endphp
@@ -115,12 +114,16 @@
     <div class="section-title">بيانات العميل</div>
     <div class="info-grid">
       <div class="info-item"><label>الاسم</label><span>{{ $order->customer_name }}</span></div>
-      <div class="info-item"><label>الجوال</label><span>{{ $order->customer_phone }}</span></div>
+      {{-- dir="ltr" prevents the Unicode bidi algorithm from visually
+           reordering these LTR identifiers (digits, "@") inside the
+           surrounding RTL page — without it a phone/email could render
+           with its segments scrambled. --}}
+      <div class="info-item"><label>الجوال</label><span dir="ltr">{{ $order->customer_phone }}</span></div>
       @if($order->customer_email)
-      <div class="info-item"><label>الإيميل</label><span>{{ $order->customer_email }}</span></div>
+      <div class="info-item"><label>الإيميل</label><span dir="ltr" style="unicode-bidi:plaintext">{{ $order->customer_email }}</span></div>
       @endif
-      <div class="info-item"><label>المدينة</label><span>{{ $order->city }}</span></div>
       <div class="info-item"><label>طريقة الدفع</label><span>{{ $paymentMethodLabel }}</span></div>
+      <div class="info-item"><label>المدينة</label><span>{{ $order->city }}</span></div>
       <div class="info-item" style="grid-column:1/-1"><label>العنوان</label><span>{{ $order->address }}</span></div>
       @if($order->map_url)
       <div class="info-item" style="grid-column:1/-1">
@@ -152,17 +155,27 @@
         </tr>
       </thead>
       <tbody>
-        @foreach($order->items ?? [] as $item)
+        @foreach($order->effective_items ?? [] as $item)
         <tr>
           <td>
-            @if(!empty($item['image']))
-              <img src="{{ $item['image'] }}" class="product-img" alt="">
-            @else
-              <div style="width:44px;height:44px;background:#f3f4f6;border-radius:6px;border:1px solid #e5e7eb"></div>
-            @endif
+            <div class="product-img-wrap">
+              @if(!empty($item['image']))
+                <img src="{{ $item['image'] }}" class="product-img" alt="">
+              @else
+                <div style="width:44px;height:44px;background:#f3f4f6;border-radius:6px;border:1px solid #e5e7eb"></div>
+              @endif
+              @if(!empty($item['bundle_qty']) && $item['bundle_qty'] > 1)
+                <span class="bundle-badge">1+{{ $item['bundle_qty'] - 1 }}</span>
+              @endif
+            </div>
           </td>
           <td>
-            <div class="product-name">{{ $item['name'] ?? '—' }}</div>
+            <div class="product-name">
+              {{ $item['name'] ?? '—' }}
+              @if(!empty($item['bundle_qty']) && $item['bundle_qty'] > 1)
+                <span class="bundle-badge-inline">عرض 1+{{ $item['bundle_qty'] - 1 }}</span>
+              @endif
+            </div>
             @if(!empty($item['sku']))
               <div class="product-sku">SKU: {{ $item['sku'] }}</div>
               <div class="product-barcode">
@@ -183,10 +196,7 @@
   <div class="section">
     <div class="section-title">الحساب</div>
     <div class="totals">
-      <div class="totals-row"><span>المجموع الفرعي (شامل الضريبة)</span><span>{{ number_format($order->subtotal, 2) }} ر.س</span></div>
-      @if($order->tax_amount > 0)
-      <div class="totals-row" style="color:#6b7280"><span>ضريبة القيمة المضافة (15%، ضمن المجموع الفرعي)</span><span>{{ number_format($order->tax_amount, 2) }} ر.س</span></div>
-      @endif
+      <div class="totals-row"><span>المجموع الفرعي</span><span>{{ number_format($order->subtotal, 2) }} ر.س</span></div>
       <div class="totals-row"><span>رسوم التوصيل</span><span>{{ number_format($order->delivery_fee, 2) }} ر.س</span></div>
       @if($order->cod_fee > 0)
       <div class="totals-row"><span>رسوم الدفع عند الاستلام</span><span>{{ number_format($order->cod_fee, 2) }} ر.س</span></div>
@@ -201,7 +211,12 @@
     </div>
   </div>
 
-  <div class="footer">شكراً لتسوقك معنا — المخازن الاقتصادية • storeseco.com</div>
+  <div class="footer">
+    شكراً لتسوقك معنا — المخازن الاقتصادية • storeseco.com
+    @if($settings->support_phone ?? null)
+      <br>لأي استفسار: <span dir="ltr">{{ $settings->support_phone }}</span>
+    @endif
+  </div>
 </div>
 
 <button class="print-btn no-print" onclick="window.print()">🖨 طباعة / حفظ PDF</button>

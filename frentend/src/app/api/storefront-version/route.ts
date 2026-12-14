@@ -4,13 +4,32 @@ import { getLastPurgedVersion, purgeStorefrontCache, rememberVersion } from "@/l
 
 export const dynamic = "force-dynamic";
 
+let cachedVersion: string | null = null;
+let cachedAt = 0;
+const VERSION_TTL_MS = 15_000;
+
+async function getCurrentVersion(): Promise<string | null> {
+  const now = Date.now();
+  if (cachedVersion && now - cachedAt < VERSION_TTL_MS) {
+    return cachedVersion;
+  }
+  const fresh = await fetchBackendStorefrontVersion();
+  if (fresh) {
+    cachedVersion = fresh;
+    cachedAt = now;
+  }
+  return fresh ?? cachedVersion;
+}
+
 export async function GET(req: NextRequest) {
   const known = req.nextUrl.searchParams.get("known");
-  const version = await fetchBackendStorefrontVersion();
+  const version = await getCurrentVersion();
 
   if (version) {
     const serverKnown = getLastPurgedVersion();
-    if ((serverKnown && serverKnown !== version) || (known && known !== version)) {
+    if (serverKnown && serverKnown !== version) {
+      purgeStorefrontCache(version);
+    } else if (known && known !== version) {
       purgeStorefrontCache(version);
     } else {
       rememberVersion(version);
@@ -21,7 +40,7 @@ export async function GET(req: NextRequest) {
     { version },
     {
       headers: {
-        "Cache-Control": "no-store, no-cache, must-revalidate",
+        "Cache-Control": "public, s-maxage=15, stale-while-revalidate=30",
       },
     },
   );

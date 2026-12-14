@@ -15,15 +15,16 @@ class AppSetting extends Model
         'gift_enabled', 'gift_product_id', 'gift_min_amount', 'gift_label',
         'default_max_qty',
         'welcome_offer_active', 'welcome_offer_type',
-        'welcome_offer_discount_percent', 'welcome_offer_discount_amount',
-        'welcome_offer_discount_min_order',
+        'welcome_offer_discount_percent', 'welcome_offer_discount_amount', 'welcome_offer_discount_min_order',
         'welcome_offer_expiry_days',
         'welcome_offer_gift_product_id', 'welcome_offer_gift_product_name', 'welcome_offer_gift_image',
         'promo_popup_active', 'promo_popup_title', 'promo_popup_description',
         'promo_popup_coupon_code', 'promo_popup_expires_label', 'promo_popup_image',
-        'free_delivery_near_branch_enabled', 'branch_lat', 'branch_lng', 'free_delivery_radius_km',
-        'near_branch_delivery_fee', 'near_branch_free_threshold',
+        'free_delivery_near_branch_enabled', 'branch_lat', 'branch_lng',
+        'free_delivery_radius_km', 'near_branch_delivery_fee', 'near_branch_free_threshold',
         'cod_enabled', 'cod_fee_enabled', 'cod_fee_amount',
+        'referral_enabled', 'referral_reward_referrer', 'referral_reward_referred',
+        'free_delivery_first_orders_count',
     ];
 
     protected $casts = [
@@ -51,6 +52,10 @@ class AppSetting extends Model
         'cod_enabled'                        => 'boolean',
         'cod_fee_enabled'                    => 'boolean',
         'cod_fee_amount'                     => 'float',
+        'referral_enabled'                   => 'boolean',
+        'referral_reward_referrer'           => 'float',
+        'referral_reward_referred'           => 'float',
+        'free_delivery_first_orders_count'   => 'integer',
     ];
 
     // دائماً نقرأ من الصف الأول — وننشئه إذا ما كان موجوداً

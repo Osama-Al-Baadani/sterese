@@ -1,5 +1,5 @@
 import { cache } from "react";
-import { backendFetch } from "./backend";
+import { BackendError, backendFetch } from "./backend";
 import { descendantIds } from "./category-tree";
 import { rememberVersion } from "./storefront-cache";
 import type { AppConfig, Brand, Category, HomeDepartment, HomeSection, Product, StoreSettings } from "./types";
@@ -82,7 +82,7 @@ export const getStorefrontInit = cache(async (): Promise<StorefrontInitPayload |
       brands?: Brand[];
       departments?: HomeDepartment[];
       sectionsWithProducts?: { section: HomeSection; products: Product[] }[];
-    }>("v2/storefront-init", { v2Auth: true, revalidate: 180 });
+    }>("v2/storefront-init", { v2Auth: true, revalidate: 300, timeoutMs: 10000 });
 
     const version = typeof raw.version === "string" ? raw.version : undefined;
     rememberVersion(version);
@@ -103,53 +103,45 @@ export const getStorefrontInit = cache(async (): Promise<StorefrontInitPayload |
 });
 
 export const getAppConfig = cache(async (): Promise<AppConfig> => {
-  const init = await getStorefrontInit();
-  if (init) return init.appConfig;
   try {
-    const data = await backendFetch<Record<string, unknown>>("app-config", { revalidate: 180 });
+    const data = await backendFetch<Record<string, unknown>>("app-config", { revalidate: 300 });
     return normalizeAppConfig(data);
   } catch {
-    return EMPTY_APP_CONFIG;
+    return lastGoodStorefrontInit?.appConfig ?? EMPTY_APP_CONFIG;
   }
 });
 
 export const getCategories = cache(async (): Promise<Category[]> => {
-  const init = await getStorefrontInit();
-  if (init && init.categories.length > 0) return init.categories;
   try {
     const data = await backendFetch<Category[]>("v2/categories", { v2Auth: true, revalidate: 300 });
     return Array.isArray(data) ? data : [];
   } catch {
-    return [];
+    return lastGoodStorefrontInit?.categories ?? [];
   }
 });
 
 export const getBrands = cache(async (): Promise<Brand[]> => {
-  const init = await getStorefrontInit();
-  if (init && init.brands.length > 0) return init.brands;
   try {
     const data = await backendFetch<Brand[]>("v2/brands", { v2Auth: true, revalidate: 300 });
     return Array.isArray(data) ? data : [];
   } catch {
-    return [];
+    return lastGoodStorefrontInit?.brands ?? [];
   }
 });
 
 export const getHomeDepartments = cache(async (): Promise<HomeDepartment[]> => {
-  const init = await getStorefrontInit();
-  if (init) return init.departments;
   try {
-    const data = await backendFetch<{ departments: HomeDepartment[] }>("home-departments", { revalidate: 180 });
+    const data = await backendFetch<{ departments: HomeDepartment[] }>("home-departments", { revalidate: 300 });
     const list = data.departments ?? [];
     return list.filter((d) => d.id > 0);
   } catch {
-    return [];
+    return lastGoodStorefrontInit?.departments ?? [];
   }
 });
 
 export const getHomeSections = cache(async (): Promise<HomeSection[]> => {
   try {
-    const data = await backendFetch<{ sections: HomeSection[] }>("home-sections", { revalidate: 180 });
+    const data = await backendFetch<{ sections: HomeSection[] }>("home-sections", { revalidate: 300 });
     return data.sections ?? [];
   } catch {
     return [];
@@ -162,7 +154,7 @@ export const getCategorySections = cache(
       const data = await backendFetch<{ category: Category; products: Product[] }[]>("v2/category-sections", {
         v2Auth: true,
         query: { parent_id: parentId, per_page: perPage },
-        revalidate: 180,
+        revalidate: 300,
       });
       return Array.isArray(data) ? data : [];
     } catch {
@@ -239,7 +231,7 @@ export async function getProducts(filters: ProductFilters = {}): Promise<Product
         page: filters.page ?? 1,
         per_page: filters.perPage ?? 24,
       },
-      revalidate: filters.search || filters.fresh ? false : 180,
+      revalidate: filters.search || filters.fresh ? false : 300,
     });
     return Array.isArray(data) ? data : [];
   } catch {
@@ -248,9 +240,14 @@ export async function getProducts(filters: ProductFilters = {}): Promise<Product
 }
 
 export const getProduct = cache(async (id: number): Promise<Product | null> => {
+  if (!Number.isInteger(id) || id <= 0) return null;
   try {
-    return await backendFetch<Product>(`v2/products/${id}`, { v2Auth: true, revalidate: 180 });
-  } catch {
+    return await backendFetch<Product>(`v2/products/${id}`, { v2Auth: true, revalidate: 300 });
+  } catch (err) {
+    // True 404 from backend: don't waste another round-trip with a fallback query.
+    if (err instanceof BackendError && err.status === 404) {
+      return null;
+    }
     const fallback = await getProducts({ include: String(id), perPage: 1 });
     return fallback.find((p) => p.id === id) ?? null;
   }

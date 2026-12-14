@@ -8,16 +8,17 @@ use Illuminate\Http\JsonResponse;
 
 class BrowseSectionController extends Controller
 {
+    //BrowseSectionController.php: جلب أقسام وتنسيقات صفحة التصفح.
     public function index(): JsonResponse
     {
         $sections = BrowseSection::where('visible', true)
             ->orderBy('sort_order')
             ->get()
-            ->map(fn ($s) => [
-                'id'                 => $s->id,
-                'title'              => $s->title ?? '',
+            ->map(fn($s) => [
+                'id' => $s->id,
+                'title' => $s->title ?? '',
                 'parent_category_id' => $s->parent_category_id,
-                'sub_category_ids'   => $s->sub_category_ids ?? [],
+                'sub_category_ids' => $s->sub_category_ids ?? [],
             ]);
 
         return response()->json(['sections' => $sections]);

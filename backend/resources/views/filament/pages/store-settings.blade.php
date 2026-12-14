@@ -1,8 +1,12 @@
 <x-filament-panels::page>
+    <style>
+        .ss-actions { margin-top: 1.5rem; display: flex; flex-wrap: wrap; gap: .75rem; justify-content: flex-start; }
+    </style>
+
     <form wire:submit="save">
         {{ $this->form }}
 
-        <div class="mt-6 flex flex-wrap gap-3 justify-start">
+        <div class="ss-actions">
             <x-filament::button type="submit" size="lg" color="primary">
                 💾 حفظ الإعدادات
             </x-filament::button>

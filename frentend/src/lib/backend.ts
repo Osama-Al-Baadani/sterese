@@ -45,6 +45,7 @@ type FetchOpts = {
    * that verify the caller actually owns the id being requested. */
   bearerToken?: string;
   revalidate?: number | false;
+  timeoutMs?: number;
 };
 
 function buildUrl(path: string, query?: FetchOpts["query"]) {
@@ -83,7 +84,7 @@ export async function backendFetch<T>(path: string, opts: FetchOpts = {}): Promi
     ...(canCache
       ? { next: { revalidate: opts.revalidate as number, tags: [STOREFRONT_CACHE_TAG] } }
       : { cache: "no-store" }),
-    signal: AbortSignal.timeout(12000),
+    signal: AbortSignal.timeout(opts.timeoutMs ?? 8000),
   });
 
   const text = await res.text();

@@ -2,14 +2,17 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Exceptions\InsufficientStockException;
 use App\Http\Controllers\Api\Concerns\AuthorizesCustomer;
 use App\Http\Controllers\Controller;
 use App\Models\AppSetting;
 use App\Models\Coupon;
+use App\Models\Customer;
+use App\Models\DeliveryZone;
 use App\Models\Order;
 use App\Models\Payment;
 use App\Models\Product;
-use App\Services\WooCommerceService;
+use App\Services\WhatsAppService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -22,7 +25,10 @@ class OrderController extends Controller
 
     /**
      * POST /api/paymob-orders/create
-     * Native order creation supporting both Card (PayMob Unified Checkout) & COD.
+     *
+     * Creates an internal order then obtains a PayMob client_secret via the
+     * Intention API. The Flutter app opens PayMob's hosted checkout in a WebView
+     * using the returned client_secret + public_key.
      */
     public function create(Request $request)
     {
@@ -32,474 +38,411 @@ class OrderController extends Controller
             'customer_email'   => 'nullable|email|max:255',
             'address'          => 'required|string|max:500',
             'city'             => 'required|string|max:100',
-            'delivery_fee'     => 'required|numeric|min:0|max:200',
+            'subtotal'         => 'required|numeric|min:0',
+            'delivery_fee'     => 'required|numeric|min:0',
+            'discount'         => 'nullable|numeric|min:0',
             'wallet_amount'    => 'nullable|numeric|min:0',
-            'coupon_code'      => 'nullable|string|max:50',
-            'payment_method'   => 'nullable|string|in:card,cod',
-            'source'           => 'nullable|string|max:30',
-            'return_url_base'  => 'nullable|url|max:500',
+            'payment_method'   => 'nullable|in:card,cod',
+            'cod_fee'          => 'nullable|numeric|min:0',
+            'total'            => 'required|numeric|min:1',
             'notes'            => 'nullable|string|max:1000',
             'delivery_type'    => 'nullable|string|max:100',
             'lat'              => 'nullable|numeric',
             'lng'              => 'nullable|numeric',
             'woo_customer_id'  => 'nullable|integer',
-            'idempotency_key'  => 'nullable|string|max:64',
-            'meta_data'        => 'nullable|array',
+            // 'app' or 'web' — which client placed the order, for support/CS
+            // context. Not trusted for anything beyond display.
+            'source'           => 'nullable|in:app,web',
+            // Sent by the app only (PackageInfo.fromPlatform() at the moment
+            // of this exact order) — which OS and which release, for support
+            // triage ("do customers on iOS 1.4.0 hit X"). Always null from
+            // the website.
+            'app_platform'     => 'nullable|in:ios,android',
+            'app_version'      => 'nullable|string|max:20',
+            // Sent by browser clients (the website) so PayMob can redirect the
+            // customer back after payment — the app instead stays on its own
+            // in-app WebView and never needs this. Just the base path; the
+            // order id is appended below once it exists.
+            'return_url_base'  => 'nullable|url|max:500',
+            'coupon_code'      => 'nullable|string|max:100',
+            'idempotency_key'  => 'nullable|string|max:100',
             'items'            => 'required|array|min:1',
             'items.*.id'       => 'required|integer',
-            'items.*.quantity' => 'required|integer|min:1|max:50',
+            'items.*.quantity' => 'required|integer|min:1',
+            'items.*.is_free_gift' => 'nullable|boolean',
+        ], [
+            // PayMob (and most card networks) can't process a sub-1-SAR
+            // charge — the default English validator message for this is
+            // confusing shown raw in an Arabic-only app.
+            'total.min' => 'الحد الأدنى لإجمالي الطلب 1 ر.س',
+            'items.min' => 'السلة فارغة',
         ]);
 
         if ($validator->fails()) {
+            // The app only ever surfaces `message` on a non-2xx response
+            // (woo_service.dart's _checkStatus) — without this it fell back
+            // to a bare "خطأ 422", which is what a sub-1-SAR total (a card
+            // payment floor PayMob itself requires) showed the customer
+            // instead of an understandable reason.
             return response()->json([
                 'message' => $validator->errors()->first(),
                 'errors'  => $validator->errors(),
             ], 422);
         }
 
-        $idempotencyKey = $request->input('idempotency_key');
-        if ($idempotencyKey) {
-            $existing = Order::where('idempotency_key', $idempotencyKey)->first();
-            if ($existing) {
-                return $this->respondForExistingOrder($existing, $request->input('return_url_base'));
+        // Retry of a checkout attempt this server already handled (the app
+        // resends the same key when a response was lost on the way back).
+        // The app used to send this all along, but nothing here read it.
+        if ($request->filled('idempotency_key')) {
+            $previous = Order::where('idempotency_key', $request->idempotency_key)
+                ->where('customer_phone', $request->customer_phone)
+                ->latest('id')
+                ->first();
+            if ($previous) {
+                if ($previous->payment_method === 'cod' && $previous->status === 'cod') {
+                    return response()->json($this->createdResponse($previous, ['payment_method' => 'cod']));
+                }
+                if ($previous->status === 'paid') {
+                    return response()->json(['message' => 'تم دفع هذا الطلب مسبقاً — تجده في صفحة طلباتي'], 409);
+                }
+                // An unpaid card attempt: its PayMob intention can't be
+                // handed out again, so it's retired and a fresh one is made
+                // below. If it does turn out to have been paid, the
+                // webhook still flips it to 'paid' regardless.
+                if ($previous->status === 'pending') {
+                    $previous->update(['status' => 'failed']);
+                }
             }
         }
 
-        $settings = AppSetting::current();
-        $paymentMethod = $request->input('payment_method', 'card') === 'cod' ? 'cod' : 'card';
+        // The client only ever sends {id, quantity} — snapshot the rest
+        // (name/sku/image/price) from the catalog now, at order time, so the
+        // admin panel and customer-facing PDF have something to show and the
+        // order keeps the price actually charged even if the product's price
+        // changes or the product is edited/deleted later.
+        $products = Product::whereIn('id', collect($request->items)->pluck('id'))
+            ->get()->keyBy('id');
 
-        if ($paymentMethod === 'cod' && !$settings->cod_enabled) {
-            return response()->json(['message' => 'الدفع عند الاستلام غير متاح حالياً'], 422);
+        $missingIds = collect($request->items)->pluck('id')->diff($products->keys());
+        if ($missingIds->isNotEmpty()) {
+            return response()->json(['message' => 'أحد المنتجات في طلبك لم يعد متوفراً'], 422);
         }
 
-        $productIds = collect($request->items)->pluck('id')->map(fn ($id) => (int) $id)->unique()->values()->all();
-        $products = Product::whereIn('id', $productIds)
-            ->where('status', 'publish')
-            ->get()
-            ->keyBy('id');
-
-        $subtotal = 0.0;
-        $enrichedItems = [];
-        foreach ($request->items as $reqItem) {
-            $pid = (int) $reqItem['id'];
-            $qty = (int) $reqItem['quantity'];
-            /** @var Product|null $product */
-            $product = $products->get($pid);
-
-            if (!$product || $product->stock_status === 'outofstock') {
-                return response()->json(['message' => 'أحد المنتجات في سلتك لم يعد متوفراً حالياً'], 422);
+        // Hidden or sold-out products used to be accepted here as long as
+        // the id existed — the catalog API hides them, but a stale cart (or
+        // a hand-built request) could still order them. Quantity vs. tracked
+        // stock is checked here too as a fast, non-locking UX rejection —
+        // the authoritative, race-safe check is the transaction below
+        // (Product::decrementStockForItems), this just avoids making someone
+        // fill the whole checkout form first for a cart that was already
+        // short.
+        $unavailable = $products->first(function ($p) use ($request) {
+            if (! $p->is_active || $p->stock_status === 'outofstock') {
+                return true;
             }
-
-            if ($product->manage_stock && $product->stock_quantity !== null && $product->stock_quantity < $qty) {
-                return response()->json([
-                    'message' => "الكمية المطلوبة من «{$product->name}» تتجاوز المتوفر ({$product->stock_quantity})",
-                ], 422);
+            if ($p->stock_quantity !== null) {
+                $qty = collect($request->items)->firstWhere('id', $p->id)['quantity'] ?? 0;
+                if ($p->stock_quantity < $qty) {
+                    return true;
+                }
             }
-
-            $unitPrice = (float) $product->price;
-            $subtotal += $unitPrice * $qty;
-
-            $enrichedItems[] = [
-                'id'         => $product->id,
-                'name'       => $product->name,
-                'sku'        => $product->sku,
-                'image'      => $product->primary_image_url,
-                'quantity'   => $qty,
-                'price'      => $unitPrice,
-                'bundle_qty' => $product->bundle_qty,
-            ];
-        }
-
-        if ($settings->min_order_value > 0 && $subtotal < (float) $settings->min_order_value) {
+            return false;
+        });
+        if ($unavailable) {
             return response()->json([
-                'message' => 'الحد الأدنى للطلب هو ' . number_format((float) $settings->min_order_value, 2) . ' ر.س',
+                'message' => "المنتج \"{$unavailable->name}\" غير متوفر حالياً — احذفه من السلة وحاول مرة أخرى",
             ], 422);
         }
 
-        $deliveryFee = (float) $request->delivery_fee;
-        $discount = 0.0;
-        $appliedCouponModel = null;
+        // Prices are always the catalog's own, snapshotted now — never a
+        // number the client sends — so a tampered request can't buy at an
+        // arbitrary price. A free-gift line (promo mechanic, not yet backed
+        // by any server-side legitimacy check) is priced at 0 the same way
+        // the client used to assume unilaterally, just enforced here now too.
+        $items = collect($request->items)->map(function ($item) use ($products) {
+            $product = $products->get($item['id']);
+            $isFreeGift = (bool) ($item['is_free_gift'] ?? false);
+            return [
+                'id'       => $item['id'],
+                'name'     => $product->name,
+                'sku'      => $product->sku,
+                'image'    => $product->main_image_url,
+                'quantity'   => $item['quantity'],
+                'price'      => $isFreeGift ? 0.0 : (float) ($product->sale_price ?? $product->regular_price),
+                'is_free_gift' => $isFreeGift,
+                'is_on_sale' => $product->is_on_sale,
+                // "1+1"/"1+2" bundle deal, if this product was one — so CS
+                // and the customer's own PDF both know it applied at order
+                // time, even if the deal is edited/removed later.
+                'bundle_qty' => $product->bundle_qty,
+            ];
+        })->all();
 
-        if ($request->filled('coupon_code')) {
-            $couponEval = Coupon::evaluate((string) $request->coupon_code, $subtotal, $productIds);
-            if ($couponEval['valid']) {
-                $discount = (float) $couponEval['data']['discount_amount'];
-                if (!empty($couponEval['data']['free_shipping'])) {
-                    $deliveryFee = 0.0;
-                }
-                $appliedCouponModel = $couponEval['coupon'] ?? null;
+        $subtotal = round(collect($items)->sum(fn ($i) => $i['price'] * $i['quantity']), 2);
+
+        $settings = AppSetting::current();
+
+        // A free-gift line used to be priced at 0 on the client's word
+        // alone — any request could mark every item is_free_gift and order
+        // the whole cart for free. It's only honored now for exactly the two
+        // promos the app itself can put in a cart (one gift at most, qty 1):
+        //  - the spend-threshold gift (app-config's `gift` block, same
+        //    defaults): the configured product, on a cart reaching the minimum;
+        //  - the welcome-offer gift (welcome popup, type 'gift'): its
+        //    configured product, on this phone's first order only.
+        $giftLines = collect($items)->where('is_free_gift', true);
+        if ($giftLines->isNotEmpty()) {
+            $gift = $giftLines->first();
+            $giftId = (int) $gift['id'];
+
+            $thresholdGiftOk = (bool) ($settings->gift_enabled ?? true)
+                && $giftId === (int) ($settings->gift_product_id ?? 175115)
+                && $subtotal >= (float) ($settings->gift_min_amount ?? 200.0);
+
+            $welcomeGiftOk = $settings->welcome_offer_active
+                && $settings->welcome_offer_type === 'gift'
+                && $giftId === (int) $settings->welcome_offer_gift_product_id
+                && ! Order::phoneHasCountedOrders((string) $request->customer_phone);
+
+            if ($giftLines->count() > 1
+                || (int) $gift['quantity'] !== 1
+                || (! $thresholdGiftOk && ! $welcomeGiftOk)) {
+                return response()->json([
+                    'message' => 'الهدية المجانية غير متاحة لهذا الطلب — حدّث السلة وحاول مرة أخرى',
+                ], 422);
             }
         }
 
-        $codFee = ($paymentMethod === 'cod' && $settings->cod_fee_enabled)
-            ? (float) $settings->cod_fee_amount
-            : 0.0;
+        $discount = 0.0;
+        $couponCode = null;
+        $freeShipping = false;
+        if ($request->filled('coupon_code')) {
+            $resolved = Coupon::resolveForOrder(
+                $request->coupon_code,
+                $subtotal,
+                $items,
+            );
+            if (! $resolved['coupon']) {
+                return response()->json(['message' => $resolved['error']], 422);
+            }
 
-        $storeService = app(WooCommerceService::class);
-        $verifiedCustomerId = $this->verifiedCustomerId($request, $request->input('woo_customer_id'));
-        $walletAmount = 0.0;
-        if ($request->filled('wallet_amount') && $verifiedCustomerId) {
-            $requested = (float) $request->wallet_amount;
-            $realBalance = $storeService->getRealWalletBalance($verifiedCustomerId);
-            $walletAmount = max(0.0, min($requested, $realBalance, $subtotal + $deliveryFee + $codFee - $discount));
+            // Neither of these was enforced anywhere before: the per-customer
+            // limit field existed but was never read, and welcome coupons
+            // (handed to anyone who opens the app) could be generated and
+            // used over and over by the same customer.
+            $couponError = $this->couponUsageError($resolved['coupon'], (string) $request->customer_phone);
+            if ($couponError) {
+                return response()->json(['message' => $couponError], 422);
+            }
+            $discount = $resolved['discount_amount'];
+            $couponCode = $resolved['coupon']->code;
+            $freeShipping = $resolved['coupon']->free_shipping;
         }
 
-        $total = max(0.0, round($subtotal + $deliveryFee + $codFee - $discount - $walletAmount, 2));
-        $taxAmount = round($subtotal * 15 / 115, 2);
+        $isCod = $request->input('payment_method') === 'cod';
+        $deliveryFee = $freeShipping ? 0.0 : $this->resolveDeliveryFee(
+            $settings,
+            (string) $request->city,
+            $request->filled('lat') ? (float) $request->lat : null,
+            $request->filled('lng') ? (float) $request->lng : null,
+            $subtotal,
+            (string) $request->customer_phone,
+        );
+        // Snapshotted now (not recomputed later) so it stays correct even
+        // if the limit setting changes afterward — only set when the fee
+        // was actually zeroed by THIS perk, not a coupon's free_shipping or
+        // a zone/near-branch promo that happened to also land on 0.
+        $freeDeliveryRank = (!$freeShipping && Order::qualifiesForFirstOrdersFreeDelivery((string) $request->customer_phone))
+            ? Order::countedOrderCountForPhone((string) $request->customer_phone) + 1
+            : null;
+        $codFee = ($isCod && $settings->cod_fee_enabled) ? (float) $settings->cod_fee_amount : 0.0;
+        $total = max(0, round($subtotal + $deliveryFee + $codFee - $discount, 2));
+        if ($isCod && !$settings->cod_enabled) {
+            return response()->json(['message' => 'الدفع عند الاستلام غير متاح حالياً'], 422);
+        }
+        // `total` min:1 above only checks the client's own number — the
+        // recomputed one (e.g. a 100% coupon) can still land below what
+        // PayMob will accept for a card charge.
+        if (! $isCod && $total < 1) {
+            return response()->json(['message' => 'الحد الأدنى للدفع بالبطاقة 1 ر.س — اختر الدفع عند الاستلام'], 422);
+        }
 
         $gps = ($request->filled('lat') && $request->filled('lng'))
             ? $request->lat . ',' . $request->lng
             : null;
 
-        $metaLookup = collect($request->input('meta_data', []))
-            ->mapWithKeys(fn ($m) => [($m['key'] ?? '') => $m['value'] ?? null]);
+        $orderData = [
+            'access_key'      => \Illuminate\Support\Str::random(40),
+            'idempotency_key' => $request->idempotency_key,
+            'customer_name'   => $request->customer_name,
+            'customer_phone'  => $request->customer_phone,
+            'customer_email'  => $request->customer_email,
+            'address'         => $request->address,
+            'city'            => $request->city,
+            'subtotal'        => $subtotal,
+            'delivery_fee'    => $deliveryFee,
+            'free_delivery_order_number' => $freeDeliveryRank,
+            'discount'        => $discount,
+            'coupon_code'     => $couponCode,
+            'wallet_amount'   => $request->wallet_amount ?? 0,
+            'cod_fee'         => $codFee,
+            'woo_customer_id' => $request->woo_customer_id,
+            'source'          => $request->source,
+            'app_platform'    => $request->app_platform,
+            'app_version'     => $request->app_version,
+            'delivery_type'   => $request->delivery_type,
+            'gps_coordinates' => $gps,
+            'total'           => $total,
+            // Cash on delivery needs no online payment step — it's confirmed
+            // immediately, unlike a card order which stays 'pending' until
+            // PayMob's webhook fires.
+            'status'          => $isCod ? 'cod' : 'pending',
+            'payment_method'  => $isCod ? 'cod' : 'card',
+            'notes'           => $request->notes,
+            'items'           => $items,
+        ];
 
-        $initialStatus = $paymentMethod === 'cod'
-            ? 'cod'
-            : ($total <= 0 ? 'paid' : 'pending');
-
-        $order = DB::transaction(function () use (
-            $idempotencyKey,
-            $request,
-            $subtotal,
-            $deliveryFee,
-            $discount,
-            $walletAmount,
-            $codFee,
-            $verifiedCustomerId,
-            $gps,
-            $total,
-            $taxAmount,
-            $initialStatus,
-            $paymentMethod,
-            $enrichedItems,
-            $metaLookup,
-            $appliedCouponModel,
-            $products,
-            $storeService
-        ) {
-            // Immediate wallet debit only when no external card charge is pending;
-            // for card + partial wallet orders, PaymentController debits upon HMAC webhook success.
-            if ($walletAmount > 0 && $verifiedCustomerId && ($paymentMethod === 'cod' || $total <= 0)) {
-                if (!$storeService->debitWalletServerSide($verifiedCustomerId, $walletAmount)) {
-                    abort(response()->json(['message' => 'رصيد المحفظة غير كافٍ'], 422));
-                }
-            }
-
-            if ($appliedCouponModel) {
-                $appliedCouponModel->increment('usage_count');
-            }
-
-            foreach ($enrichedItems as $item) {
-                /** @var Product|null $p */
-                $p = $products->get($item['id']);
-                if ($p) {
-                    $p->increment('total_sales', $item['quantity']);
-                    if ($p->manage_stock && $p->stock_quantity !== null) {
-                        $newQty = max(0, $p->stock_quantity - $item['quantity']);
-                        $p->update([
-                            'stock_quantity' => $newQty,
-                            'stock_status'   => $newQty > 0 ? 'instock' : 'outofstock',
-                        ]);
+        if ($isCod) {
+            // No money has moved yet for COD, so a stock shortfall can
+            // reject the order outright — decrement (or bail) inside the
+            // same transaction as the order row itself, never leaving an
+            // order on the books for stock that wasn't actually there.
+            // Card orders commit at the webhook instead (see PaymentController)
+            // because by then the charge has already gone through.
+            try {
+                $order = DB::transaction(function () use ($orderData, $items) {
+                    $shortfalls = Product::decrementStockForItems($items);
+                    if ($shortfalls) {
+                        throw new InsufficientStockException($shortfalls);
                     }
-                }
+                    return Order::create($orderData);
+                });
+            } catch (InsufficientStockException $e) {
+                $short = $e->shortfalls[0]['product'];
+                return response()->json([
+                    'message' => "الكمية المتوفرة من \"{$short->name}\" غير كافية الآن — حدّث السلة وحاول مرة أخرى",
+                ], 422);
             }
 
-            return Order::create([
-                'idempotency_key'          => $idempotencyKey,
-                'customer_name'            => $request->customer_name,
-                'customer_phone'           => $request->customer_phone,
-                'customer_email'           => $request->customer_email,
-                'address'                  => $request->address,
-                'city'                     => $request->city,
-                'subtotal'                 => $subtotal,
-                'delivery_fee'             => $deliveryFee,
-                'discount'                 => $discount,
-                'wallet_amount'            => $walletAmount,
-                'cod_fee'                  => $codFee,
-                'woo_customer_id'          => $verifiedCustomerId ?? $request->woo_customer_id,
-                'delivery_type'            => $request->delivery_type,
-                'gps_coordinates'          => $gps,
-                'total'                    => $total,
-                'tax_amount'               => $taxAmount,
-                'status'                   => $initialStatus,
-                'delivery_status'          => 'pending',
-                'payment_method'           => $paymentMethod,
-                'source'                   => $request->input('source', 'app'),
-                'notes'                    => $request->notes,
-                'items'                    => $enrichedItems,
-                'attribution_source'       => $metaLookup->get('_wc_order_attribution_utm_source'),
-                'attribution_media_source' => $metaLookup->get('_af_media_source'),
-                'attribution_campaign'     => $metaLookup->get('_af_campaign'),
-            ]);
-        });
+            // "أول طلب" promo eligibility should flip true the moment a
+            // qualifying order is actually placed — a COD order qualifies
+            // immediately (status is 'cod' from creation, no separate
+            // payment-confirmation step). This was computed correctly by
+            // CustomerController::findByPhone() but never actually
+            // persisted anywhere, so the stored column stayed false forever
+            // regardless of real order history.
+            Customer::where('phone', $order->customer_phone)
+                ->update(['has_previous_orders' => true]);
 
-        if ($paymentMethod === 'cod' || $total <= 0) {
-            return response()->json([
-                'order_id'       => $order->id,
-                'access_key'     => $order->access_key,
-                'payment_method' => $paymentMethod === 'cod' ? 'cod' : 'wallet',
-                'status'         => $order->status,
-            ]);
+            if ($couponCode) {
+                Coupon::where('code', $couponCode)->increment('times_used');
+            }
+
+            $order->notifyStaff();
+            app(WhatsAppService::class)->sendOrderConfirmation($order->customer_phone, $order->customer_name, $order->order_number);
+
+            return response()->json($this->createdResponse($order, ['payment_method' => 'cod']));
         }
 
-        $intention = $this->createPaymobIntention($order, $request->input('return_url_base'));
-        if (!$intention) {
-            $order->update(['status' => 'failed']);
-            return response()->json(['message' => 'فشل التواصل مع بوابة الدفع'], 500);
-        }
+        $order = Order::create($orderData);
 
-        return response()->json([
-            'order_id'      => $order->id,
-            'access_key'    => $order->access_key,
-            'client_secret' => $intention['client_secret'],
-            'public_key'    => config('services.paymob.public_key'),
-            'amount'        => $intention['amount_cents'],
-        ]);
-    }
+        $amountCents = (int) round($order->total * 100);
 
-    /**
-     * GET /api/paymob-orders?phone=05xxxxxxxx
-     * Customer order history (used by Next.js /account/orders and app).
-     */
-    public function customerOrders(Request $request)
-    {
-        $phone = $request->query('phone');
-        if (!$phone) {
-            return response()->json(['message' => 'phone required'], 422);
-        }
-
-        $this->authorizeCustomerPhone($request, $phone);
-
-        $digits = preg_replace('/\D/', '', $phone);
-        $core = preg_replace('/^(00966|966|0)/', '', $digits);
-        $variants = array_unique(["0{$core}", "+966{$core}", "966{$core}", $core]);
-
-        $orders = Order::query()
-            ->where(function ($q) use ($variants) {
-                foreach ($variants as $v) {
-                    $q->orWhere('customer_phone', 'like', "%{$v}");
-                }
-            })
-            ->where(function ($q) {
-                // Exclude abandoned card payment attempts that were never completed
-                $q->where('payment_method', '!=', 'card')
-                    ->orWhereNotIn('status', ['pending', 'failed']);
-            })
-            ->orderByDesc('id')
-            ->limit(50)
-            ->get()
-            ->map(fn (Order $o) => $this->formatOrder($o))
-            ->values();
-
-        return response()->json($orders);
-    }
-
-    /**
-     * GET /api/paymob-orders/{id}?key=...
-     */
-    public function show(Request $request, $orderId)
-    {
-        $order = Order::find($orderId);
-        if (!$order) {
-            return response()->json(['message' => 'الطلب غير موجود'], 404);
-        }
-
-        $providedKey = (string) $request->query('key', '');
-        if (!empty($order->access_key) && ($providedKey === '' || !hash_equals($order->access_key, $providedKey))) {
-            return response()->json(['message' => 'غير مصرح بعرض هذا الطلب'], 403);
-        }
-
-        return response()->json($this->formatOrder($order));
-    }
-
-    /**
-     * GET /api/paymob-orders/{id}/status?key=...
-     */
-    public function status(Request $request, $orderId)
-    {
-        $order = Order::with('payment')->find($orderId);
-        if (!$order) {
-            return response()->json(['message' => 'الطلب غير موجود'], 404);
-        }
-
-        $providedKey = (string) $request->query('key', '');
-        if ($order->source === 'web' && !empty($order->access_key) && ($providedKey === '' || !hash_equals($order->access_key, $providedKey))) {
-            return response()->json(['message' => 'غير مصرح بعرض حالة الطلب'], 403);
-        }
-
-        return response()->json([
-            'order_id'     => $order->id,
-            'status'       => $order->status,
-            'woo_order_id' => $order->woo_order_id,
-        ]);
-    }
-
-    /**
-     * GET /api/delivery-eligibility?phone=05xxxxxxxx
-     */
-    public function deliveryEligibility(Request $request)
-    {
-        $phone = (string) $request->query('phone', '');
-        if (trim($phone) === '') {
-            return response()->json(['message' => 'phone required'], 422);
-        }
-
-        return response()->json(['eligible' => false]);
-    }
-
-    public function track(Request $request)
-    {
-        return response()->json(['message' => 'Deprecated WooCommerce endpoint'], 410);
-    }
-
-    /**
-     * POST /api/orders/public-track
-     * Allows a customer to track an order by order_number (id) + customer phone.
-     */
-    public function publicTrack(Request $request)
-    {
-        $orderNumber = trim((string) $request->input('order_number', ''));
-        $phone = trim((string) $request->input('phone', ''));
-
-        if ($orderNumber === '' || $phone === '') {
-            return response()->json(['message' => 'رقم الطلب ورقم الجوال مطلوبان'], 422);
-        }
-
-        $digits = preg_replace('/\D/', '', $phone);
-        $core = preg_replace('/^(00966|966|0)/', '', $digits);
-        if (strlen($core) < 7) {
-            return response()->json(['message' => 'رقم الجوال غير صحيح'], 422);
-        }
-
-        $orderId = (int) ltrim($orderNumber, '#');
-        $variants = array_unique(["0{$core}", "+966{$core}", "966{$core}", $core]);
-
-        $order = Order::query()
-            ->where('id', $orderId)
-            ->where(function ($q) use ($variants) {
-                foreach ($variants as $v) {
-                    $q->orWhere('customer_phone', 'like', "%{$v}");
-                }
-            })
-            ->first();
-
-        if (!$order) {
-            return response()->json(['message' => 'لم يتم العثور على طلب مطابق لهذه البيانات'], 404);
-        }
-
-        return response()->json($this->formatOrder($order));
-    }
-
-    public function markPaid(Request $request, $wooOrderId)
-    {
-        return response()->json(['message' => 'Deprecated WooCommerce endpoint'], 410);
-    }
-
-    private function formatOrder(Order $o): array
-    {
-        return [
-            'id'              => $o->id,
-            'order_number'    => $o->id,
-            'status'          => $o->status,
-            'delivery_status' => $o->delivery_status,
-            'customer_name'   => $o->customer_name,
-            'customer_phone'  => $o->customer_phone,
-            'address'         => $o->address,
-            'city'            => $o->city,
-            'subtotal'        => (float) $o->subtotal,
-            'delivery_fee'    => (float) $o->delivery_fee,
-            'cod_fee'         => (float) $o->cod_fee,
-            'discount'        => (float) $o->discount,
-            'total'           => (float) $o->total,
-            'payment_method'  => $o->payment_method,
-            'notes'           => $o->notes,
-            'items'           => $o->items ?? [],
-            'created_at'      => $o->created_at?->toIso8601String(),
-        ];
-    }
-
-    private function respondForExistingOrder(Order $order, ?string $returnUrlBase = null)
-    {
-        if ($order->status !== 'pending') {
-            return response()->json([
-                'order_id'       => $order->id,
-                'access_key'     => $order->access_key,
-                'payment_method' => $order->payment_method,
-                'status'         => $order->status,
-            ]);
-        }
-
-        $intention = $this->createPaymobIntention($order, $returnUrlBase);
-        if (!$intention) {
-            return response()->json(['message' => 'فشل التواصل مع بوابة الدفع'], 500);
-        }
-
-        return response()->json([
-            'order_id'      => $order->id,
-            'access_key'    => $order->access_key,
-            'client_secret' => $intention['client_secret'],
-            'public_key'    => config('services.paymob.public_key'),
-            'amount'        => $intention['amount_cents'],
-        ]);
-    }
-
-    private function createPaymobIntention(Order $order, ?string $returnUrlBase = null): ?array
-    {
-        $amountCents = (int) round((float) $order->total * 100);
-
-        $payload = [
-            'amount'          => $amountCents,
-            'currency'        => config('services.paymob.currency', 'SAR'),
-            'payment_methods' => [(int) config('services.paymob.card_integration_id')],
-            'items'           => [[
-                'name'        => 'طلب #' . $order->id,
-                'amount'      => $amountCents,
-                'description' => 'طلب شراء من المخازن الاقتصادية',
-                'quantity'    => 1,
-            ]],
-            'billing_data' => [
-                'apartment'    => 'NA',
-                'floor'        => 'NA',
-                'building'     => 'NA',
-                'postal_code'  => 'NA',
-                'last_name'    => 'NA',
-                'state'        => 'NA',
-                'first_name'   => $order->customer_name,
-                'street'       => $order->address,
-                'email'        => $order->customer_email ?? "{$order->customer_phone}@customers.storeseco.com",
-                'phone_number' => $order->customer_phone,
-                'city'         => $order->city,
-                'country'      => 'SAU',
-            ],
-            'customer' => [
-                'first_name'   => $order->customer_name,
-                'last_name'    => 'NA',
-                'email'        => $order->customer_email ?? "{$order->customer_phone}@customers.storeseco.com",
-                'phone_number' => $order->customer_phone,
-            ],
-            'extras' => ['internal_order_id' => (string) $order->id],
-        ];
-
-        if ($returnUrlBase) {
-            $payload['redirection_url'] = rtrim($returnUrlBase, '/') . "/{$order->id}/{$order->access_key}";
-        }
-
-        $intentionRes = Http::timeout(30)
+        // ── PayMob Intention API ──────────────────────────────────────────────
+        // PayMob's API is region-scoped: accept.paymob.com is Egypt's server,
+        // which rejects a Saudi-issued key ("Authentication credentials were
+        // not provided") because the merchant simply isn't registered there.
+        // This merchant's keys are sau_sk_live_/sau_pk_live_ (KSA), so the
+        // request has to go to PayMob's KSA endpoint instead.
+        $createIntention = fn (array $paymentMethods) => Http::timeout(30)
             ->withHeaders(['Authorization' => 'Token ' . config('services.paymob.secret_key')])
-            ->post('https://ksa.paymob.com/v1/intention/', $payload);
+            ->post('https://ksa.paymob.com/v1/intention/', [
+                'amount'            => $amountCents,
+                'currency'          => config('services.paymob.currency', 'SAR'),
+                // Shows up as "Merchant Order ID" in PayMob's dashboard —
+                // `extras` below is free-form data PayMob stores but doesn't
+                // surface in that column, so this is the field that actually
+                // makes a transaction traceable back to our order number.
+                'special_reference' => (string) $order->id,
+                'payment_methods'   => $paymentMethods,
+                'items'           => [[
+                    'name'        => 'طلب #' . $order->id,
+                    'amount'      => $amountCents,
+                    'description' => 'طلب شراء من المخازن الاقتصادية',
+                    'quantity'    => 1,
+                ]],
+                'billing_data' => [
+                    'apartment'    => 'NA',
+                    'floor'        => 'NA',
+                    'building'     => 'NA',
+                    'postal_code'  => 'NA',
+                    'last_name'    => 'NA',
+                    'state'        => 'NA',
+                    'first_name'   => $order->customer_name,
+                    'street'       => $order->address,
+                    'email'        => $order->customer_email ?? 'guest@storeseco.com',
+                    'phone_number' => $order->customer_phone,
+                    'city'         => $order->city,
+                    'country'      => 'SAU',
+                ],
+                'customer' => [
+                    'first_name'   => $order->customer_name,
+                    'last_name'    => 'NA',
+                    'email'        => $order->customer_email ?? 'guest@storeseco.com',
+                    'phone_number' => $order->customer_phone,
+                ],
+                'extras' => ['internal_order_id' => (string) $order->id],
+                // "with transaction details included as query parameters" per
+                // PayMob's docs — the redirect itself is only a UX nicety
+                // (bring the customer back to the site), never trusted as
+                // payment confirmation. That still only comes from the
+                // HMAC-verified webhook via the status-polling endpoint.
+                // The access key rides in the path, not a query string —
+                // PayMob appends its own transaction query params to this
+                // URL, which would mangle a `?key=` already on it.
+                ...($request->filled('return_url_base') ? [
+                    'redirection_url' => rtrim($request->return_url_base, '/') . '/' . $order->id . '/' . $order->access_key,
+                ] : []),
+            ]);
+
+        // Cards (Visa/Mastercard/mada) plus Apple Pay. Only the card
+        // integration used to be sent, so PayMob's page never offered Apple
+        // Pay even though the account has it and the app advertises it. If
+        // PayMob rejects the Apple Pay integration (wrong id, not enabled for
+        // this merchant), retry with cards alone rather than fail every card
+        // checkout over it.
+        $cardId  = (int) config('services.paymob.card_integration_id');
+        $appleId = (int) config('services.paymob.apple_integration_id');
+        $methods = array_values(array_unique(array_filter([$cardId, $appleId])));
+        $intentionRes = $createIntention($methods);
+        if (! $intentionRes->successful() && count($methods) > 1) {
+            Log::warning('PayMob intention with Apple Pay rejected — retrying with cards only', ['body' => $intentionRes->body()]);
+            $intentionRes = $createIntention([$cardId]);
+        }
 
         if (!$intentionRes->successful()) {
+            $order->update(['status' => 'failed']);
             Log::error('PayMob intention failed', ['body' => $intentionRes->body()]);
-            return null;
+            return response()->json(['message' => 'فشل التواصل مع بوابة الدفع'], 500);
         }
 
-        $clientSecret  = $intentionRes->json()['client_secret'];
-        $paymobOrderId = (string) ($intentionRes->json()['intention_order_id'] ?? '');
+        // No coupon usage counted here for card orders any more — it was
+        // counted the moment the PayMob page opened, so a declined or
+        // abandoned payment still burned a single-use (e.g. welcome)
+        // coupon. PaymentController::webhook() counts it on success.
+
+        $intentionData = $intentionRes->json();
+        $clientSecret = $intentionData['client_secret'];
 
         Payment::create([
             'order_id'        => $order->id,
-            'paymob_order_id' => $paymobOrderId,
+            // PayMob's own order reference — this is what the webhook sends
+            // back as `obj.order`, and the ONLY thing PaymentController::
+            // webhook() matches a payment by. Left as '' before, which meant
+            // no webhook for any card payment could ever find its Payment
+            // row (always a 404) — confirmed order history had every card
+            // order stuck on 'pending' forever regardless of integration.
+            'paymob_order_id' => (string) ($intentionData['intention_order_id'] ?? ''),
             'status'          => 'pending',
             'payment_method'  => 'card',
             'amount'          => $order->total,
@@ -507,6 +450,317 @@ class OrderController extends Controller
             'paymob_response' => ['client_secret_prefix' => substr($clientSecret, 0, 20)],
         ]);
 
-        return ['client_secret' => $clientSecret, 'amount_cents' => $amountCents];
+        return response()->json($this->createdResponse($order, [
+            'client_secret' => $clientSecret,
+            'public_key'    => config('services.paymob.public_key'),
+            'amount'        => $amountCents,
+        ]));
     }
+
+    /** Shape returned to the creator of an order — the only place access_key is ever handed out. */
+    private function createdResponse(Order $order, array $extra): array
+    {
+        return [
+            'order_id'      => $order->id,
+            'order_number'  => $order->order_number,
+            'access_key'    => $order->access_key,
+            'free_delivery' => $this->freeDeliveryInfo($order),
+            ...$extra,
+        ];
+    }
+
+    /**
+     * What the confirmation screen (app + website) needs to tell the
+     * customer about this specific order's free-delivery perk — "this was
+     * your free order 3 of 5" — without a second round trip. `limit` reads
+     * the CURRENT setting (not snapshotted), same as the app-config
+     * endpoint already does, since it's only shown alongside an
+     * already-snapshotted order_number for context, not used to recompute
+     * eligibility.
+     */
+    private function freeDeliveryInfo(Order $order): array
+    {
+        return [
+            'applied'      => $order->free_delivery_order_number !== null,
+            'order_number' => $order->free_delivery_order_number,
+            'limit'        => (int) (AppSetting::current()->free_delivery_first_orders_count ?? 0),
+        ];
+    }
+
+    private function couponUsageError(Coupon $coupon, string $phone): ?string
+    {
+        $phoneOrders = Order::countedOrdersForPhone($phone);
+        if (! $phoneOrders) return null;
+
+        if (str_starts_with($coupon->code, 'WELCOME-') && (clone $phoneOrders)->exists()) {
+            return 'العرض الترحيبي متاح للطلب الأول فقط';
+        }
+
+        if ($coupon->usage_limit_per_customer !== null
+            && (clone $phoneOrders)->where('coupon_code', $coupon->code)->count() >= $coupon->usage_limit_per_customer) {
+            return 'سبق أن استخدمت هذا الكود الحد الأقصى المسموح';
+        }
+
+        return null;
+    }
+
+    public function status(Request $request, $orderId)
+    {
+        $order = Order::with('payment')->find($orderId);
+        if (!$order) {
+            return response()->json(['message' => 'الطلب غير موجود'], 404);
+        }
+        $this->authorizeOrderAccess($request, $order);
+
+        return response()->json([
+            'order_id'      => $order->id,
+            'order_number'  => $order->order_number,
+            'status'        => $order->status,
+            'woo_order_id'  => $order->woo_order_id,
+            'free_delivery' => $this->freeDeliveryInfo($order),
+        ]);
+    }
+
+    /**
+     * POST /api/paymob-orders/{id}/cancel
+     * Self-service cancellation — the customer can cancel their own order
+     * within 10 minutes of placing it; after that, or once it's past
+     * preparing, it's staff-only via the admin panel (customer service
+     * handles it from there). The 10-minute window is enforced here, not
+     * just hidden in the app UI, so it can't be bypassed by a stale client.
+     */
+    public function cancel(Request $request, int $orderId)
+    {
+        // استخدام معاملة قاعدة بيانات وقفل الصف لمنع الإلغاء المزدوج وتكرار إرجاع المخزون
+        return DB::transaction(function () use ($request, $orderId) {
+            $order = Order::whereKey($orderId)->lockForUpdate()->first();
+            if (!$order) {
+                return response()->json(['message' => 'الطلب غير موجود'], 404);
+            }
+            $this->authorizeOrderAccess($request, $order);
+
+            if (in_array($order->status, ['cancelled', 'failed'])) {
+                return response()->json(['message' => 'الطلب ملغى مسبقاً'], 422);
+            }
+            if (in_array($order->delivery_status, ['shipped', 'delivered'])) {
+                return response()->json(['message' => 'تم شحن الطلب بالفعل — تواصل مع خدمة العملاء لإلغائه'], 422);
+            }
+            if ($order->created_at->diffInMinutes(now()) > 10) {
+                return response()->json(['message' => 'انتهت مهلة الإلغاء الذاتي (10 دقائق) — تواصل مع خدمة العملاء لإلغاء الطلب'], 422);
+            }
+
+            // التحقق مما إذا كان المخزون قد خُصم مسبقاً أو تم الدفع بالبطاقة قبل تغيير الحالة
+            $wasStockDeducted = in_array($order->status, ['cod', 'paid'], true);
+            $wasPaidByCard = $order->status === 'paid';
+
+            $order->update(['status' => 'cancelled', 'delivery_status' => 'cancelled']);
+
+            // إرجاع كميات المنتجات إلى المخزون إذا كان الطلب قد خصمها مسبقاً
+            if ($wasStockDeducted && is_array($order->items) && !empty($order->items)) {
+                Product::restockForItems($order->items);
+            }
+
+            // عكس استخدام الكوبون حتى لا يخسر العميل كوبون الاستخدام الواحد
+            if (!empty($order->coupon_code)) {
+                Coupon::where('code', $order->coupon_code)
+                    ->where('times_used', '>', 0)
+                    ->decrement('times_used');
+            }
+
+            // تسجيل تنبيه للإدارة بضرورة استرداد المبلغ للطلبات المدفوعة بالبطاقة
+            if ($wasPaidByCard) {
+                $note = '⚠️ تم إلغاء طلب مدفوع بالبطاقة — يتطلب استرداد مبلغ ' . number_format((float) $order->total, 2) . ' ر.س عبر PayMob.';
+                $order->update([
+                    'admin_notes' => trim(($order->admin_notes ? $order->admin_notes . "\n" : '') . $note),
+                ]);
+            }
+
+            return response()->json(['message' => 'تم إلغاء الطلب بنجاح']);
+        });
+    }
+
+    /**
+     * GET /api/paymob-orders?phone=05xxxxxxxx
+     * Lists a customer's own locally-created (native PayMob) orders, keyed
+     * by phone like AddressController — not customer_id, since orders carry
+     * no reliable link to a `customers` row (woo_customer_id is a distinct,
+     * unrelated id space: a prior version of this endpoint compared it
+     * directly against the authenticated customer's real id and could
+     * never have matched anything real). Separate from
+     * CustomerController::getOrders, which lists the older
+     * WooCommerce-proxied orders. A customer who has ordered through both
+     * flows needs both endpoints for now.
+     */
+    public function index(Request $request)
+    {
+        $phone = $request->query('phone');
+        if (!$phone) {
+            return response()->json(['message' => 'phone required'], 422);
+        }
+        $this->authorizeCustomerPhone($request, $phone);
+
+        $orders = Order::where('customer_phone', $phone)
+            ->orderByDesc('created_at')
+            ->get();
+
+        return response()->json($orders->map(fn ($o) => $this->transform($o))->values());
+    }
+
+    /**
+     * GET /api/paymob-orders/{id}
+     * Full detail for one locally-created order (line items included) —
+     * `status()` above stays minimal/fast since it's polled every few
+     * seconds during checkout.
+     */
+    public function show(Request $request, $orderId)
+    {
+        $order = Order::find($orderId);
+        if (!$order) {
+            return response()->json(['message' => 'الطلب غير موجود'], 404);
+        }
+        $this->authorizeOrderAccess($request, $order);
+
+        return response()->json($this->transform($order));
+    }
+
+    /**
+     * GET /api/delivery-eligibility?phone=05xxxxxxxx
+     * Lets a client (currently the website's checkout form; the app can
+     * start calling this too once it's updated) ask "would this phone's
+     * next order get free delivery?" BEFORE placing it, so the displayed
+     * estimate can match what resolveDeliveryFee() will actually charge.
+     * Public/no-auth like /welcome-offer — nothing sensitive, just a count
+     * derived from a phone number — but throttled since it's an
+     * unauthenticated phone-keyed lookup.
+     */
+    public function deliveryEligibility(Request $request)
+    {
+        $phone = (string) $request->query('phone', '');
+        if ($phone === '') {
+            return response()->json(['message' => 'phone required'], 422);
+        }
+
+        $limit = (int) (AppSetting::current()->free_delivery_first_orders_count ?? 0);
+        $count = Order::countedOrderCountForPhone($phone);
+
+        return response()->json([
+            'eligible'  => Order::qualifiesForFirstOrdersFreeDelivery($phone),
+            'remaining' => max(0, $limit - $count),
+        ]);
+    }
+
+    /**
+     * Same precedence as the app (cartDeliveryFeeProvider) and the
+     * website (delivery.ts): near-branch first, if the customer shared
+     * their location and is within radius, then a city-matched zone, then
+     * the store's general fallback. Never the delivery_fee a client sends.
+     */
+    private function resolveDeliveryFee(AppSetting $s, string $city, ?float $lat, ?float $lng, float $subtotal, string $phone = ''): float
+    {
+        // Takes priority over every other delivery-fee rule below (branch
+        // proximity, zone promos, general threshold) — a customer still
+        // inside their free first-N-orders window gets free delivery
+        // regardless of where they are.
+        if (Order::qualifiesForFirstOrdersFreeDelivery($phone)) {
+            return 0.0;
+        }
+
+        if ($s->free_delivery_near_branch_enabled && $lat !== null && $lng !== null) {
+            $earthRadius = 6371;
+            $dLat = deg2rad($lat - $s->branch_lat);
+            $dLng = deg2rad($lng - $s->branch_lng);
+            $a = sin($dLat / 2) ** 2
+                + cos(deg2rad($s->branch_lat)) * cos(deg2rad($lat)) * sin($dLng / 2) ** 2;
+            $distanceKm = 2 * $earthRadius * asin(sqrt($a));
+
+            if ($distanceKm <= ($s->free_delivery_radius_km ?? 5)) {
+                if ($s->near_branch_free_threshold !== null && $subtotal >= $s->near_branch_free_threshold) {
+                    return 0.0;
+                }
+                return (float) ($s->near_branch_delivery_fee ?? 0);
+            }
+        }
+
+        // The app sends the city exactly as OpenStreetMap names it in the
+        // customer's language — "Riyadh" in English — while zones are set up
+        // in Arabic. An exact match missed every English-language order and
+        // dropped it to the general fee without the zone's free threshold.
+        $city = static::canonicalCity($city);
+        $zone = DeliveryZone::where('is_active', true)
+            ->get()
+            ->first(fn ($z) => collect($z->cities ?? [])->map(fn ($c) => static::canonicalCity((string) $c))->contains($city));
+
+        if ($zone) {
+            // promo_type is 'schedule' or 'first_order' (the only two the
+            // panel offers) — this used to check for 'free_delivery', which
+            // nothing ever sets, so a free-delivery promo the app showed the
+            // customer was never actually applied and they were charged.
+            if ($zone->isPromoActive()) {
+                if ($zone->promo_type === 'schedule') return 0.0;
+                if ($zone->promo_type === 'first_order' && ! Order::phoneHasCountedOrders($phone)) return 0.0;
+            }
+            if ($zone->free_threshold > 0 && $subtotal >= $zone->free_threshold) {
+                return 0.0;
+            }
+            return (float) $zone->base_fee;
+        }
+
+        // General fallback, with the store-wide free-shipping threshold the
+        // app already applies here.
+        if ($s->free_shipping_threshold > 0 && $subtotal >= $s->free_shipping_threshold) {
+            return 0.0;
+        }
+        return (float) $s->delivery_fee;
+    }
+
+    private const CITY_ALIASES = [
+        'riyadh' => 'الرياض', 'ar riyadh' => 'الرياض', 'al riyadh' => 'الرياض',
+        'jeddah' => 'جدة', 'jiddah' => 'جدة', 'mecca' => 'مكة المكرمة', 'makkah' => 'مكة المكرمة',
+        'medina' => 'المدينة المنورة', 'madinah' => 'المدينة المنورة', 'al madinah' => 'المدينة المنورة',
+        'dammam' => 'الدمام', 'khobar' => 'الخبر', 'al khobar' => 'الخبر', 'dhahran' => 'الظهران',
+        'taif' => 'الطائف', 'tabuk' => 'تبوك', 'buraydah' => 'بريدة', 'abha' => 'أبها',
+        'hail' => 'حائل', 'jazan' => 'جازان', 'najran' => 'نجران', 'al kharj' => 'الخرج',
+        'diriyah' => 'الدرعية', 'ad diriyah' => 'الدرعية',
+    ];
+
+    /** One spelling per city, so an English or Arabic name matches the same zone. */
+    private static function canonicalCity(string $city): string
+    {
+        $c = trim(preg_replace('/\s+/u', ' ', $city));
+        $c = preg_replace('/^(منطقة|محافظة|مدينة)\s+/u', '', $c);
+        $key = strtolower(str_replace(['-', "'"], [' ', ''], $c));
+        return self::CITY_ALIASES[$key] ?? $c;
+    }
+
+    protected function transform(Order $order): array
+    {
+        return [
+            'id'              => $order->id,
+            'order_number'    => $order->order_number,
+            // Only set on the handful of pre-existing orders migrated from
+            // WooCommerce — every order placed through paymob-orders/create
+            // is null here. The app uses this (not its own numeric `id`,
+            // which every order has either way) to tell a legacy order
+            // apart from a native one, e.g. to pick the right cancel
+            // endpoint.
+            'woo_order_id'    => $order->woo_order_id,
+            'status'          => $order->status,
+            'delivery_status' => $order->delivery_status,
+            'customer_name'   => $order->customer_name,
+            'customer_phone'  => $order->customer_phone,
+            'address'         => $order->address,
+            'city'            => $order->city,
+            'subtotal'        => (float) $order->subtotal,
+            'delivery_fee'    => (float) $order->delivery_fee,
+            'free_delivery'   => $this->freeDeliveryInfo($order),
+            'cod_fee'         => (float) $order->cod_fee,
+            'discount'        => (float) $order->discount,
+            'total'           => (float) $order->total,
+            'payment_method'  => $order->payment_method,
+            'notes'           => $order->notes,
+            'items'           => $order->effective_items ?? [],
+            'created_at'      => $order->created_at?->toIso8601String(),
+        ];
+    }
+
 }

@@ -24,10 +24,11 @@ class DeliveryZoneResource extends Resource
     protected static ?string $model = DeliveryZone::class;
 
     protected static string|\BackedEnum|null $navigationIcon   = 'heroicon-o-map-pin';
+    protected static \UnitEnum|string|null $navigationGroup  = 'الإعدادات';
     protected static ?string                 $navigationLabel  = 'مناطق التوصيل';
     protected static ?string                 $modelLabel       = 'منطقة توصيل';
     protected static ?string                 $pluralModelLabel = 'مناطق التوصيل';
-    protected static ?int                    $navigationSort   = 6;
+    protected static ?int                    $navigationSort   = 2;
 
     public static function form(Schema $form): Schema
     {
@@ -147,7 +148,6 @@ class DeliveryZoneResource extends Resource
             ])
             ->defaultSort('sort_order')
             ->reorderable('sort_order')
-            ->afterReordering(fn () => Cache::forget('app_config'))
             ->actions([
                 EditAction::make()->label('تعديل')
                     ->after(fn () => Cache::forget('app_config')),

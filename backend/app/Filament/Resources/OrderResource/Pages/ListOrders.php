@@ -5,9 +5,9 @@ namespace App\Filament\Resources\OrderResource\Pages;
 use App\Filament\Resources\OrderResource;
 use App\Models\Order;
 use Filament\Actions\Action;
+use Filament\Actions\CreateAction;
 use Filament\Notifications\Notification;
 use Filament\Resources\Pages\ListRecords;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 
@@ -18,6 +18,9 @@ class ListOrders extends ListRecords
     protected function getHeaderActions(): array
     {
         return [
+            CreateAction::make()
+                ->label('طلب يدوي جديد')
+                ->icon('heroicon-o-plus-circle'),
             Action::make('sync_woo')
                 ->label('مزامنة من WooCommerce')
                 ->icon('heroicon-o-arrow-down-tray')
@@ -32,17 +35,13 @@ class ListOrders extends ListRecords
                     $storeUrl       = config('services.woocommerce.url');
 
                     try {
-                        // See App\Support\OriginHttp — WooCommerce and this
-                        // Laravel API share a server, and PHP-originated
-                        // HTTPS requests between them get a flat 403 from
-                        // this host's security layer. Shell `curl` isn't
-                        // affected, which is what this now goes through.
-                        $response = new \App\Support\OriginHttpResponse(\App\Support\OriginHttp::get(
-                            "{$storeUrl}/wp-json/wc/v3/orders",
-                            ['per_page' => 50, 'orderby' => 'date', 'order' => 'desc'],
-                            basicAuth: [$consumerKey, $consumerSecret],
-                            timeout: 30,
-                        ));
+                        $response = Http::withBasicAuth($consumerKey, $consumerSecret)
+                            ->timeout(30)
+                            ->get("{$storeUrl}/wp-json/wc/v3/orders", [
+                                'per_page' => 50,
+                                'orderby'  => 'date',
+                                'order'    => 'desc',
+                            ]);
 
                         if (!$response->successful()) {
                             Notification::make()
@@ -56,79 +55,52 @@ class ListOrders extends ListRecords
                         $orders  = $response->json();
                         $imported = 0;
 
-                        // One transaction for all 50 upserts instead of 50
-                        // separate auto-committed writes — same end result,
-                        // noticeably less database overhead for what was one
-                        // of the heavier things this account's CPU quota
-                        // actually gets asked to do in a single request.
-                        DB::transaction(function () use ($orders, &$imported) {
-                            foreach ($orders as $data) {
-                                $wooId   = $data['id'] ?? null;
-                                if (!$wooId) continue;
+                        foreach ($orders as $data) {
+                            $wooId   = $data['id'] ?? null;
+                            if (!$wooId) continue;
 
-                                $billing = $data['billing'] ?? [];
-                                $name    = trim(($billing['first_name'] ?? '') . ' ' . ($billing['last_name'] ?? ''));
+                            $billing = $data['billing'] ?? [];
+                            $name    = trim(($billing['first_name'] ?? '') . ' ' . ($billing['last_name'] ?? ''));
 
-                                $lineItems = array_map(fn($item) => [
-                                    'id'       => $item['product_id'] ?? 0,
-                                    'name'     => $item['name'] ?? '',
-                                    'quantity' => $item['quantity'] ?? 1,
-                                    'price'    => (float) ($item['price'] ?? 0),
-                                    'sku'      => $item['sku'] ?? '',
-                                    'image'    => $item['image']['src'] ?? '',
-                                ], $data['line_items'] ?? []);
+                            $lineItems = array_map(fn($item) => [
+                                'id'       => $item['product_id'] ?? 0,
+                                'name'     => $item['name'] ?? '',
+                                'quantity' => $item['quantity'] ?? 1,
+                                'price'    => (float) ($item['price'] ?? 0),
+                                'sku'      => $item['sku'] ?? '',
+                                'image'    => $item['image']['src'] ?? '',
+                            ], $data['line_items'] ?? []);
 
-                                $wooStatus  = $data['status'] ?? 'pending';
-                                $localStatus = match ($wooStatus) {
-                                    'processing'  => 'pending',
-                                    'completed'   => 'shipped',
-                                    'cancelled'   => 'cancelled',
-                                    'refunded'    => 'cancelled',
-                                    'on-hold'     => 'pending',
-                                    default       => 'pending',
-                                };
+                            $wooStatus  = $data['status'] ?? 'pending';
+                            $localStatus = match ($wooStatus) {
+                                'processing'  => 'pending',
+                                'completed'   => 'shipped',
+                                'cancelled'   => 'cancelled',
+                                'refunded'    => 'cancelled',
+                                'on-hold'     => 'pending',
+                                default       => 'pending',
+                            };
 
-                                // Same fix as WooWebhookController::handle() — for an
-                                // order our own app already tracked (via createOrder/
-                                // track), the money fields were computed correctly
-                                // from trusted sources (real coupon lookups, real
-                                // wallet debits). WooCommerce's raw payload doesn't
-                                // reflect those: our discount is applied as a manual
-                                // fee_line, not a real coupon, so 'discount_total' is
-                                // always 0 here, and there's no top-level 'subtotal'
-                                // field at all, so it silently fell back to the full
-                                // order total. Blindly re-deriving these on every sync
-                                // was wiping a correctly-recorded coupon/wallet the
-                                // moment someone clicked this button — only status/
-                                // customer/items are safe to keep syncing every time.
-                                $existing = Order::where('woo_order_id', (string) $wooId)->first();
-
-                                $attrs = [
+                            Order::updateOrCreate(
+                                ['woo_order_id' => (string) $wooId],
+                                [
                                     'customer_name'  => $name ?: 'غير محدد',
                                     'customer_phone' => $billing['phone'] ?? '',
                                     'customer_email' => $billing['email'] ?? '',
                                     'address'        => $billing['address_1'] ?? '',
                                     'city'           => $billing['city'] ?? '',
+                                    'subtotal'       => (float) ($data['subtotal'] ?? $data['total'] ?? 0),
+                                    'delivery_fee'   => (float) ($data['shipping_total'] ?? 0),
+                                    'discount'       => (float) ($data['discount_total'] ?? 0),
+                                    'wallet_amount'  => 0,
+                                    'total'          => (float) ($data['total'] ?? 0),
                                     'status'         => $localStatus,
                                     'notes'          => $data['customer_note'] ?? '',
                                     'items'          => $lineItems,
-                                ];
-
-                                if ($existing) {
-                                    $existing->update($attrs);
-                                } else {
-                                    Order::create($attrs + [
-                                        'woo_order_id'  => (string) $wooId,
-                                        'subtotal'      => (float) ($data['subtotal'] ?? $data['total'] ?? 0),
-                                        'delivery_fee'  => (float) ($data['shipping_total'] ?? 0),
-                                        'discount'      => (float) ($data['discount_total'] ?? 0),
-                                        'wallet_amount' => 0,
-                                        'total'         => (float) ($data['total'] ?? 0),
-                                    ]);
-                                }
-                                $imported++;
-                            }
-                        });
+                                ]
+                            );
+                            $imported++;
+                        }
 
                         Log::info('[WooSync] Imported orders', ['count' => $imported]);
 
@@ -147,6 +119,13 @@ class ListOrders extends ListRecords
                             ->send();
                     }
                 }),
+            Action::make('dispatchSheet')
+                ->label('ورقة التسليم')
+                ->icon('heroicon-o-truck')
+                ->color('gray')
+                ->url(route('orders.dispatch-sheet'))
+                ->openUrlInNewTab()
+                ->visible(fn () => auth()->user()?->can('Update:Order') ?? false),
         ];
     }
 }

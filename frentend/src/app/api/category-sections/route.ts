@@ -13,7 +13,7 @@ export async function GET(req: NextRequest) {
   const sections = await getCategorySections(parentId, perPage);
   return NextResponse.json(sections, {
     headers: {
-      "Cache-Control": "no-store",
+      "Cache-Control": "public, s-maxage=60, stale-while-revalidate=300",
     },
   });
 }

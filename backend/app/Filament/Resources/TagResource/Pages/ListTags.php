@@ -3,7 +3,7 @@
 namespace App\Filament\Resources\TagResource\Pages;
 
 use App\Filament\Resources\TagResource;
-use Filament\Actions\CreateAction;
+use Filament\Actions;
 use Filament\Resources\Pages\ListRecords;
 
 class ListTags extends ListRecords
@@ -12,8 +12,6 @@ class ListTags extends ListRecords
 
     protected function getHeaderActions(): array
     {
-        return [
-            CreateAction::make()->label('+ إضافة وسم جديد'),
-        ];
+        return [Actions\CreateAction::make()->label('إضافة وسم')];
     }
 }

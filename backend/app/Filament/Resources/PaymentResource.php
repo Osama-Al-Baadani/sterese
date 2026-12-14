@@ -16,7 +16,8 @@ class PaymentResource extends Resource
 {
     protected static ?string $model = Payment::class;
 
-    protected static string|\BackedEnum|null $navigationIcon = 'heroicon-o-credit-card';
+    protected static string|\BackedEnum|null $navigationIcon  = 'heroicon-o-credit-card';
+    protected static \UnitEnum|string|null $navigationGroup = 'المبيعات';
     protected static ?string $navigationLabel  = 'المدفوعات';
     protected static ?string $modelLabel       = 'دفعة';
     protected static ?string $pluralModelLabel = 'المدفوعات';

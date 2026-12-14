@@ -20,4 +20,12 @@ class PhoneOtp extends Model
         'expires_at'  => 'datetime',
         'consumed_at' => 'datetime',
     ];
+
+    /** The customer account tied to this code's phone number, if any exists
+     * (phone_otps has no customer_id — accounts are matched by phone, and
+     * customers.phone is unique, so this is always at most one row). */
+    public function customer()
+    {
+        return $this->hasOne(Customer::class, 'phone', 'phone');
+    }
 }

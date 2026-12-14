@@ -16,13 +16,11 @@ class Payment extends Model
         'currency',
         'paymob_response',
         'error_message',
-        'refunded_amount',
     ];
 
     protected $casts = [
         'paymob_response' => 'array',
         'amount'          => 'decimal:2',
-        'refunded_amount' => 'decimal:2',
     ];
 
     public function order()

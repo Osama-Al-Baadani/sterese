@@ -2,121 +2,159 @@
 
 namespace App\Filament\Resources\ProductResource\Pages;
 
-use App\Filament\Actions\ExcelImportAction;
 use App\Filament\Exports\ProductExporter;
 use App\Filament\Imports\ProductImporter;
+use App\Filament\Imports\ProductUpdateImporter;
 use App\Filament\Resources\ProductResource;
-use App\Filament\Resources\ProductResource\Widgets\ProductStats;
+use App\Models\Category;
 use App\Models\Product;
-use Filament\Actions\CreateAction;
-use Filament\Actions\ExportAction;
+use App\Services\ExcelProductImportService;
+use Filament\Actions;
+use Filament\Forms\Components\FileUpload;
+use Filament\Forms\Components\Select;
+use Filament\Forms\Components\TextInput;
+use Filament\Forms\Components\Toggle;
+use Illuminate\Support\Facades\Storage;
+use Filament\Notifications\Notification;
 use Filament\Resources\Pages\ListRecords;
-use Filament\Schemas\Components\Tabs\Tab;
-use Illuminate\Database\Eloquent\Builder;
-use Illuminate\Support\Facades\Cache;
 
 class ListProducts extends ListRecords
 {
     protected static string $resource = ProductResource::class;
 
-    public static function getCachedProductStats(): array
-    {
-        return Cache::remember('products_list_stats_v1', 30, function (): array {
-            $agg = Product::query()
-                ->selectRaw("
-                    COUNT(*) as total_count,
-                    COALESCE(SUM(CASE WHEN status = 'publish' THEN 1 ELSE 0 END), 0) as published_count,
-                    COALESCE(SUM(CASE WHEN status = 'draft' THEN 1 ELSE 0 END), 0) as draft_count,
-                    COALESCE(SUM(CASE WHEN stock_status = 'instock' THEN 1 ELSE 0 END), 0) as instock_count,
-                    COALESCE(SUM(CASE WHEN stock_status = 'outofstock' THEN 1 ELSE 0 END), 0) as outofstock_count,
-                    COALESCE(SUM(CASE WHEN on_sale = 1 THEN 1 ELSE 0 END), 0) as on_sale_count,
-                    COALESCE(SUM(CASE WHEN stock_quantity IS NOT NULL THEN stock_quantity ELSE 0 END), 0) as total_inventory,
-                    COALESCE(AVG(price), 0) as avg_price
-                ")
-                ->first();
-
-            return [
-                'total'      => (int) ($agg->total_count ?? 0),
-                'published'  => (int) ($agg->published_count ?? 0),
-                'draft'      => (int) ($agg->draft_count ?? 0),
-                'instock'    => (int) ($agg->instock_count ?? 0),
-                'outofstock' => (int) ($agg->outofstock_count ?? 0),
-                'on_sale'    => (int) ($agg->on_sale_count ?? 0),
-                'inventory'  => (int) ($agg->total_inventory ?? 0),
-                'avg_price'  => (float) ($agg->avg_price ?? 0),
-            ];
-        });
-    }
-
-    public static function clearProductStatsCache(): void
-    {
-        Cache::forget('products_list_stats_v1');
-        Cache::forget('nav_badge_products_count');
-        Cache::forget('dashboard_stats_overview_v1');
-    }
-
     protected function getHeaderActions(): array
     {
         return [
-            ExcelImportAction::make()
-                ->label('استيراد المنتجات (Excel / CSV)')
-                ->modalHeading('استيراد المنتجات دفعة واحدة وإنشاء أقسامها تلقائياً')
-                ->icon('heroicon-o-arrow-up-tray')
-                ->color('info')
-                ->importer(ProductImporter::class),
-
-            ExportAction::make()
-                ->label('تصدير (Excel / CSV)')
-                ->icon('heroicon-o-arrow-down-tray')
+            Actions\Action::make('scanBarcode')
+                ->label('مسح الباركود')
+                ->icon('heroicon-o-camera')
                 ->color('gray')
-                ->exporter(ProductExporter::class),
+                ->modalHeading('امسح باركود المنتج')
+                ->modalContent(fn() => view('filament.barcode-scanner-modal'))
+                ->modalSubmitAction(false)
+                ->modalCancelActionLabel('إغلاق'),
+            Actions\ImportAction::make()
+                ->label('استيراد')
+                ->importer(ProductImporter::class)
+                ->visible(fn() => auth()->user()?->can('Import:Product') ?? false),
+            Actions\ImportAction::make('updateProducts')
+                ->label('تحديث المنتجات')
+                ->color('warning')
+                ->icon('heroicon-o-arrow-path')
+                ->importer(ProductUpdateImporter::class)
+                ->visible(fn() => auth()->user()?->can('Import:Product') ?? false),
+            // زر منفصل لاستيراد المنتجات من ملف إكسل (.xlsx) مباشرة بدون تحويله إلى CSV
+            Actions\Action::make('importExcel')
+                ->label('استيراد إكسل')
+                ->icon('heroicon-o-table-cells')
+                ->color('success')
+                ->modalHeading('استيراد المنتجات من ملف إكسل')
+                ->modalDescription('يتم مطابقة المنتجات عبر SKU (تحديث الموجود وإنشاء الجديد)، ويتم حفظ جميع أعمدة ملف الإكسل بالكامل في قاعدة البيانات.')
+                ->modalSubmitActionLabel('بدء الاستيراد')
+                ->schema([
+                    FileUpload::make('file')
+                        ->label('ملف الإكسل')
+                        ->disk('local')
+                        ->directory('excel-imports')
+                        ->storeFileNamesIn('original_file_name')
+                        ->acceptedFileTypes([
+                            'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                        ])
+                        ->maxSize(51200)
+                        ->required(),
+                    Select::make('parent_category_id')
+                        ->label('القسم الرئيسي (اختياري)')
+                        ->helperText('إذا تركته فارغاً سيتم استخدام اسم ملف الإكسل تلقائياً كقسم رئيسي.')
+                        ->options(fn () => Category::whereNull('parent_id')->pluck('name', 'id')->all())
+                        ->searchable()
+                        ->nullable(),
+                    TextInput::make('new_parent_category')
+                        ->label('أو إنشاء قسم رئيسي جديد')
+                        ->placeholder('مثال: المنظفات والعناية بالمنزل')
+                        ->helperText('اختياري: إذا تركته فارغاً سيُنشأ القسم الرئيسي تلقائياً من اسم ملف الإكسل.'),
+                    Toggle::make('download_images')
+                        ->label('تحميل جميع صور المنتجات من الروابط')
+                        ->helperText('يتم تحميل الصورة الرئيسية وكل الصور الفرعية وحفظها لتظهر في المتجر.')
+                        ->default(true),
+                    Toggle::make('clear_existing')
+                        ->label('مسح المنتجات والأقسام القديمة قبل الاستيراد')
+                        ->helperText('تنبيه: سيحذف جميع المنتجات والأقسام الحالية قبل إدخال بيانات ملف الإكسل.')
+                        ->default(false),
+                ])
+                ->action(function (array $data) {
+                    $path = Storage::disk('local')->path($data['file']);
 
-            CreateAction::make()
-                ->label('+ إضافة منتج جديد')
-                ->icon('heroicon-o-plus'),
+                    $parentCategoryId = ! empty($data['parent_category_id']) ? (int) $data['parent_category_id'] : null;
+                    $newParentName = trim((string) ($data['new_parent_category'] ?? ''));
+
+                    if ($parentCategoryId === null && $newParentName === '' && ! empty($data['original_file_name'])) {
+                        $newParentName = trim(pathinfo((string) $data['original_file_name'], PATHINFO_FILENAME));
+                    }
+
+                    if ($newParentName !== '') {
+                        $parentCategoryId = Category::firstOrCreate([
+                            'name'      => $newParentName,
+                            'parent_id' => null,
+                        ])->id;
+                    }
+
+                    try {
+                        $stats = (new ExcelProductImportService(
+                            downloadImages: (bool) ($data['download_images'] ?? true),
+                            parentCategoryId: $parentCategoryId,
+                            clearExisting: (bool) ($data['clear_existing'] ?? false),
+                        ))->import($path);
+                    } finally {
+                        Storage::disk('local')->delete($data['file']);
+                    }
+
+                    $body = "تم إنشاء {$stats['created']} منتج، وتحديث {$stats['updated']} منتج.";
+                    if ($stats['skipped']) {
+                        $body .= " تم تجاهل {$stats['skipped']} صف (بدون SKU أو اسم).";
+                    }
+                    if ($stats['failed']) {
+                        $body .= " فشل {$stats['failed']} صف:\n" . implode("\n", $stats['errors']);
+                    }
+
+                    Notification::make()
+                                ->title('اكتمل استيراد ملف الإكسل')
+                                ->body($body)
+                        ->{$stats['failed'] ? 'warning' : 'success'}()
+                            ->persistent()
+                            ->send();
+                })
+                ->visible(fn() => auth()->user()?->can('Import:Product') ?? false),
+            Actions\ExportAction::make()
+                ->label('تصدير')
+                ->exporter(ProductExporter::class)
+                ->visible(fn() => auth()->user()?->can('Export:Product') ?? false),
+            Actions\CreateAction::make()->label('إضافة منتج'),
         ];
     }
 
-    protected function getHeaderWidgets(): array
+    /** Called from the barcode scanner modal's JS once a code is decoded. */
+    public function searchByBarcode(string $code): void
     {
-        return ProductResource::getWidgets();
-    }
+        $code = trim($code);
 
-    public function getTabs(): array
-    {
-        $counts = self::getCachedProductStats();
+        $product = Product::findByAnyCode($code);
 
-        return [
-            'all' => Tab::make('الكل')
-                ->badge($counts['total']),
+        if (!$product) {
+            Notification::make()
+                ->title("ما لقيت منتج بهذا الباركود: {$code}")
+                ->warning()
+                ->send();
+            return;
+        }
 
-            'published' => Tab::make('منشور')
-                ->icon('heroicon-m-check-circle')
-                ->modifyQueryUsing(fn (Builder $query) => $query->where('status', 'publish'))
-                ->badge($counts['published'])
-                ->badgeColor('success'),
-
-            'instock' => Tab::make('متوفر بالمخزون')
-                ->modifyQueryUsing(fn (Builder $query) => $query->where('stock_status', 'instock'))
-                ->badge($counts['instock'])
-                ->badgeColor('info'),
-
-            'outofstock' => Tab::make('نفدت الكمية')
-                ->icon('heroicon-m-exclamation-triangle')
-                ->modifyQueryUsing(fn (Builder $query) => $query->where('stock_status', 'outofstock'))
-                ->badge($counts['outofstock'])
-                ->badgeColor('danger'),
-
-            'on_sale' => Tab::make('عروض وخصومات')
-                ->icon('heroicon-m-fire')
-                ->modifyQueryUsing(fn (Builder $query) => $query->where('on_sale', true))
-                ->badge($counts['on_sale'])
-                ->badgeColor('warning'),
-
-            'draft' => Tab::make('مسودات')
-                ->modifyQueryUsing(fn (Builder $query) => $query->where('status', 'draft'))
-                ->badge($counts['draft'])
-                ->badgeColor('gray'),
-        ];
+        // A role that can only view products (e.g. a stock/warehouse
+        // checker scanning barcodes, no Update:Product) would otherwise
+        // get redirected into an edit form Filament then blocks them from
+        // — land on the read-only view page instead. Staff who can
+        // actually edit keep the existing scan-to-edit shortcut.
+        $url = auth()->user()?->can('Update:Product')
+            ? ProductResource::getUrl('edit', ['record' => $product])
+            : ProductResource::getUrl('view', ['record' => $product]);
+        $this->redirect($url);
     }
 }

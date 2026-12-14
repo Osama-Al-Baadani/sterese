@@ -1,3 +1,4 @@
+import { Suspense } from "react";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { Gift, Star } from "lucide-react";
@@ -18,7 +19,12 @@ import { bundleLabel, safeJsonLd, stripHtml } from "@/lib/format";
 import { localizedAlternates, localizedDescription, localizedName } from "@/lib/i18n-helpers";
 import type { Product } from "@/lib/types";
 
-export const revalidate = 120;
+export const revalidate = 300;
+export const dynamicParams = true;
+
+export function generateStaticParams() {
+  return [];
+}
 
 type Params = { id: string; locale: string };
 
@@ -28,6 +34,7 @@ export async function generateMetadata({
   params: Promise<Params>;
 }): Promise<Metadata> {
   const { id, locale } = await params;
+  setRequestLocale(locale);
   const product = await getProduct(Number(id));
   if (!product) return {};
   const image = product.images[0]?.src;
@@ -75,18 +82,33 @@ async function getRelatedProducts(product: Product): Promise<Product[]> {
   return sameCategory.filter((p) => p.id !== product.id).slice(0, 8);
 }
 
+async function RelatedProductsSection({
+  product,
+  title,
+}: {
+  product: Product;
+  title: string;
+}) {
+  const related = await getRelatedProducts(product);
+  if (related.length === 0) return null;
+  return (
+    <section className="mt-16">
+      <h2 className="mb-6 text-xl font-extrabold text-navy-900">{title}</h2>
+      <HomeSectionProducts products={related} />
+    </section>
+  );
+}
+
 export default async function ProductPage({ params }: { params: Promise<Params> }) {
   const { id, locale } = await params;
   setRequestLocale(locale);
-  const product = await getProduct(Number(id));
-  if (!product) notFound();
-
-  const [related, config, t, tNav] = await Promise.all([
-    getRelatedProducts(product),
+  const [product, config, t, tNav] = await Promise.all([
+    getProduct(Number(id)),
     getAppConfig(),
     getTranslations({ locale, namespace: "product" }),
     getTranslations({ locale, namespace: "nav" }),
   ]);
+  if (!product) notFound();
 
   const outOfStock = product.stock_status === "outofstock";
   const rating = Number(product.average_rating);
@@ -116,10 +138,10 @@ export default async function ProductPage({ params }: { params: Promise<Params> 
     aggregateRating:
       product.rating_count > 0
         ? {
-            "@type": "AggregateRating",
-            ratingValue: product.average_rating,
-            reviewCount: product.rating_count,
-          }
+          "@type": "AggregateRating",
+          ratingValue: product.average_rating,
+          reviewCount: product.rating_count,
+        }
         : undefined,
     offers: {
       "@type": "Offer",
@@ -205,12 +227,9 @@ export default async function ProductPage({ params }: { params: Promise<Params> 
             </div>
           </div>
 
-          {related.length > 0 && (
-            <section className="mt-16">
-              <h2 className="mb-6 text-xl font-extrabold text-navy-900">{t("related")}</h2>
-              <HomeSectionProducts products={related} />
-            </section>
-          )}
+          <Suspense fallback={null}>
+            <RelatedProductsSection product={product} title={t("related")} />
+          </Suspense>
         </div>
         <RecentlyViewedSection excludeId={product.id} />
       </main>

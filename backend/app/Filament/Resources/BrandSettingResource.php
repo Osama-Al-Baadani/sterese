@@ -3,84 +3,54 @@
 namespace App\Filament\Resources;
 
 use App\Filament\Resources\BrandSettingResource\Pages;
+use App\Models\Brand;
 use App\Models\BrandSetting;
-use Filament\Actions\DeleteAction;
-use Filament\Actions\EditAction;
-use Filament\Forms\Components\FileUpload;
+use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Toggle;
-use Filament\Resources\Resource;
-use Filament\Schemas\Components\Grid;
 use Filament\Schemas\Components\Section;
+use Filament\Resources\Resource;
 use Filament\Schemas\Schema;
 use Filament\Tables;
 use Filament\Tables\Table;
-use Illuminate\Database\Eloquent\Builder;
+use Filament\Actions\BulkActionGroup;
+use Filament\Actions\CreateAction;
+use Filament\Actions\DeleteAction;
+use Filament\Actions\DeleteBulkAction;
+use Filament\Actions\EditAction;
 
 class BrandSettingResource extends Resource
 {
     protected static ?string $model = BrandSetting::class;
 
-    protected static string|\BackedEnum|null $navigationIcon   = 'heroicon-o-bookmark-square';
-    protected static ?string                 $navigationLabel  = 'البراندات (الماركات)';
-    protected static \UnitEnum|string|null   $navigationGroup  = 'كتالوج المتجر';
-    protected static ?string                 $modelLabel       = 'براند';
-    protected static ?string                 $pluralModelLabel = 'البراندات';
-    protected static ?int                    $navigationSort   = 3;
-
-    public static function getEloquentQuery(): Builder
-    {
-        return parent::getEloquentQuery()->withCount('products');
-    }
+    protected static string|\BackedEnum|null $navigationIcon  = 'heroicon-o-eye';
+    protected static \UnitEnum|string|null $navigationGroup = 'المنتجات';
+    protected static ?string $navigationLabel  = 'عرض البراندات بالتطبيق';
+    protected static ?string $modelLabel       = 'عرض براند';
+    protected static ?string $pluralModelLabel = 'عرض البراندات';
+    protected static ?int    $navigationSort   = 4;
 
     public static function form(Schema $form): Schema
     {
         return $form->components([
-            Section::make('معلومات البراند')->schema([
-                Grid::make(2)->schema([
-                    TextInput::make('name')
-                        ->label('اسم البراند (عربي)')
-                        ->required()
-                        ->maxLength(300),
-
-                    TextInput::make('name_en')
-                        ->label('اسم البراند (إنجليزي — اختياري)')
-                        ->maxLength(300),
-
-                    TextInput::make('slug')
-                        ->label('الرابط المختصر (Slug)')
-                        ->maxLength(300)
-                        ->placeholder('يُولَّد تلقائياً إن تُرك فارغاً'),
-
-                    TextInput::make('product_count')
-                        ->label('عدد المنتجات الافتراضي (في حال عدم ربط منتجات محلياً بعد)')
-                        ->numeric()
-                        ->default(0),
-                ]),
-
-                Grid::make(2)->schema([
-                    FileUpload::make('image_path')
-                        ->label('ارفع شعار البراند')
-                        ->image()
-                        ->disk('public')
-                        ->directory('brands')
-                        ->maxSize(10240),
-
-                    TextInput::make('image_url')
-                        ->label('أو رابط شعار خارجي (اختياري)')
-                        ->url()
-                        ->placeholder('https://...'),
-                ]),
+            Section::make('اختيار البراند')->schema([
+                Select::make('brand_id')
+                    ->label('البراند')
+                    ->relationship('brand', 'name')
+                    ->searchable()
+                    ->preload()
+                    ->required()
+                    ->helperText('اختر براند من كتالوج "البراندات" — إذا ما وجدته أضفه هناك أولاً'),
             ]),
 
-            Section::make('الإعدادات')->schema([
+            Section::make('إعدادات الظهور بالتطبيق')->schema([
                 TextInput::make('sort_order')
                     ->label('الترتيب (الأصغر يظهر أولاً)')
                     ->numeric()
                     ->default(0),
 
                 Toggle::make('is_active')
-                    ->label('يظهر في المتجر والتطبيق')
+                    ->label('يظهر في التطبيق')
                     ->default(true),
             ])->columns(2),
         ]);
@@ -90,38 +60,41 @@ class BrandSettingResource extends Resource
     {
         return $table
             ->columns([
-                Tables\Columns\ImageColumn::make('resolved_image')
-                    ->label('الشعار')
+                Tables\Columns\ImageColumn::make('image_url')
+                    ->label('الصورة')
                     ->circular()
                     ->height(44)
-                    ->width(44),
+                    ->width(44)
+                    ->defaultImageUrl(fn ($record) => null),
 
                 Tables\Columns\TextColumn::make('name')
-                    ->label('البراند')
-                    ->description(fn (BrandSetting $r) => $r->name_en ?: $r->slug)
-                    ->searchable(['name', 'name_en', 'slug'])
-                    ->sortable()
-                    ->weight('bold'),
+                    ->label('الاسم')
+                    ->searchable()
+                    ->sortable(),
 
-                Tables\Columns\TextColumn::make('products_count')
-                    ->label('المنتجات المرتبطة')
-                    ->formatStateUsing(fn ($state, BrandSetting $r) => max((int) $state, (int) $r->product_count))
+                Tables\Columns\TextColumn::make('product_count')
+                    ->label('عدد المنتجات')
                     ->sortable()
                     ->badge()
-                    ->color(fn ($state, BrandSetting $r) => max((int) $state, (int) $r->product_count) > 0 ? 'success' : 'gray'),
+                    ->color(fn ($state) => $state > 0 ? 'success' : 'gray'),
 
                 Tables\Columns\TextColumn::make('sort_order')
                     ->label('الترتيب')
                     ->sortable(),
 
                 Tables\Columns\ToggleColumn::make('is_active')
-                    ->label('مفعّل'),
+                    ->label('يظهر في التطبيق'),
             ])
             ->defaultSort('sort_order')
             ->reorderable('sort_order')
             ->actions([
                 EditAction::make()->label('تعديل'),
                 DeleteAction::make()->label('حذف'),
+            ])
+            ->bulkActions([
+                BulkActionGroup::make([
+                    DeleteBulkAction::make()->label('حذف المحدد'),
+                ]),
             ]);
     }
 
@@ -132,5 +105,25 @@ class BrandSettingResource extends Resource
             'create' => Pages\CreateBrandSetting::route('/create'),
             'edit'   => Pages\EditBrandSetting::route('/{record}/edit'),
         ];
+    }
+
+    /**
+     * Copy the selected Brand's display fields (name/slug/image/woo id/product count)
+     * onto the brand_settings row, so the existing /api/brands endpoint — which reads
+     * these columns directly — keeps working unchanged.
+     */
+    public static function denormalizeFromBrand(array $data): array
+    {
+        $brand = Brand::find($data['brand_id'] ?? null);
+
+        if ($brand) {
+            $data['name'] = $brand->name;
+            $data['slug'] = $brand->slug;
+            $data['image_url'] = $brand->image_url;
+            $data['woo_brand_id'] = $brand->woo_brand_id;
+            $data['product_count'] = $brand->product_count;
+        }
+
+        return $data;
     }
 }

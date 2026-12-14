@@ -6,6 +6,7 @@ const withNextIntl = createNextIntlPlugin("./src/i18n/request.ts");
 const nextConfig: NextConfig = {
   devIndicators: false,
   experimental: {
+    optimizePackageImports: ["lucide-react"],
     // Keep prefetched and visited pages in the client router cache so
     // clicking categories/products or pressing Back opens instantaneously
     // without re-fetching or flashing.
@@ -20,6 +21,10 @@ const nextConfig: NextConfig = {
     dangerouslyAllowSVG: true,
     contentDispositionType: "attachment",
     contentSecurityPolicy: "default-src 'self'; script-src 'none'; sandbox;",
+    minimumCacheTTL: 2592000,
+    formats: ["image/avif", "image/webp"],
+    deviceSizes: [640, 828, 1080, 1440],
+    imageSizes: [32, 64, 128, 256, 384],
     remotePatterns: [
       // Laravel backend (ecostore-panel) — banner/category/product images served
       // from its public storage disk.

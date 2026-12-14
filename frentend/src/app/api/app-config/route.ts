@@ -7,8 +7,15 @@ import { getAppConfig } from "@/lib/api";
 // no-secrets subset they fetch instead.
 export async function GET() {
   const config = await getAppConfig();
-  return NextResponse.json({
-    storeSettings: config.storeSettings,
-    productQtyLimits: config.productQtyLimits,
-  });
+  return NextResponse.json(
+    {
+      storeSettings: config.storeSettings,
+      productQtyLimits: config.productQtyLimits,
+    },
+    {
+      headers: {
+        "Cache-Control": "public, s-maxage=120, stale-while-revalidate=300",
+      },
+    },
+  );
 }

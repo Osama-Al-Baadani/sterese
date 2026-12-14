@@ -56,9 +56,61 @@ return [
         'wallet_secret' => env('WALLET_SECRET'),
     ],
 
-    'v2_api' => [
-        'key'    => env('V2_API_KEY'),
-        'secret' => env('V2_API_SECRET'),
+    'firebase' => [
+        'project_id'      => env('FIREBASE_PROJECT_ID', 'storeseco111'),
+        'credential_path' => env('FIREBASE_CREDENTIAL_PATH',
+            storage_path('app/firebase-service-account.json')),
+    ],
+
+    // Self-hosted, localhost-only (no public port) — product search's
+    // typo-tolerance engine. See MeilisearchService.
+    'meilisearch' => [
+        'host' => env('MEILISEARCH_HOST', 'http://127.0.0.1:7700'),
+        'key'  => env('MEILISEARCH_KEY'),
+    ],
+
+    'whatsapp' => [
+        // Left empty until the Meta WhatsApp Cloud API app is set up —
+        // WhatsAppService falls back to logging (not sending) while any of
+        // these is unset.
+        'token'                     => env('WHATSAPP_ACCESS_TOKEN'),
+        'phone_number_id'           => env('WHATSAPP_PHONE_NUMBER_ID'),
+        'template_name'             => env('WHATSAPP_CART_TEMPLATE', 'cart_reminder'),
+        'substitute_template_name'  => env('WHATSAPP_SUBSTITUTE_TEMPLATE', 'substitute_approval'),
+        'order_confirmation_template' => env('WHATSAPP_ORDER_CONFIRMATION_TEMPLATE', 'order_confirmation'),
+        'language'                  => env('WHATSAPP_TEMPLATE_LANG', 'ar'),
+        // بوت خدمة العملاء الوارد (WhatsAppWebhookController) — app_secret
+        // يوثّق توقيع X-Hub-Signature-256 على كل طلب وارد من Meta، verify_token
+        // يُستخدم مرة واحدة فقط وقت تسجيل رابط الويبهوك بلوحة تطبيق Meta.
+        'app_secret'                => env('WHATSAPP_APP_SECRET'),
+        'verify_token'              => env('WHATSAPP_VERIFY_TOKEN'),
+    ],
+
+    'snapchat' => [
+        // من Snapchat Ads Manager: Events Manager → إعدادات البكسل/التطبيق
+        'app_id'       => env('SNAPCHAT_APP_ID'),
+        'access_token' => env('SNAPCHAT_ACCESS_TOKEN'),
+    ],
+
+    'storefront' => [
+        // The customer-facing website — used to build product links in the
+        // Google Merchant feed (g:link, image URLs are already absolute).
+        // Still the staging subdomain until storeseco.com itself moves to
+        // this server; update STOREFRONT_URL the same day that happens, or
+        // every feed link keeps pointing at a staging host Google can't
+        // usefully send shoppers to.
+        'url' => env('STOREFRONT_URL', 'https://staging.storeseco.com'),
+    ],
+
+    // App Store / Play review demo login (requested by the store owner,
+    // 2026-10-10). Reviewers can't receive an SMS on a Saudi number, and
+    // without a working login they can't reach the cart or checkout — a
+    // standard rejection reason. When BOTH are set, OTP for exactly this one
+    // phone uses this fixed code and sends no SMS; every other number is
+    // untouched. Use a dedicated test account, never a real customer's.
+    'app_review' => [
+        'phone' => env('APP_REVIEW_PHONE'),
+        'code'  => env('APP_REVIEW_CODE'),
     ],
 
     'connectsaudi' => [
@@ -71,26 +123,12 @@ return [
         'sender_id' => env('CONNECTSAUDI_SENDER_ID'),
     ],
 
-    'whatsapp' => [
-        // Left empty until the Meta WhatsApp Cloud API app is set up —
-        // WhatsAppService falls back to logging (not sending) while any of
-        // these is unset.
-        'token'          => env('WHATSAPP_ACCESS_TOKEN'),
-        'phone_number_id'=> env('WHATSAPP_PHONE_NUMBER_ID'),
-        'template_name'  => env('WHATSAPP_CART_TEMPLATE', 'cart_reminder'),
-        'language'       => env('WHATSAPP_TEMPLATE_LANG', 'ar'),
-    ],
-
-    'snapchat' => [
-        // من Snapchat Ads Manager: Events Manager → إعدادات البكسل/التطبيق
-        'app_id'       => env('SNAPCHAT_APP_ID'),
-        'access_token' => env('SNAPCHAT_ACCESS_TOKEN'),
-    ],
-
-    'firebase' => [
-        'project_id'      => env('FIREBASE_PROJECT_ID', 'storeseco111'),
-        'credential_path' => env('FIREBASE_CREDENTIAL_PATH',
-            storage_path('app/firebase-service-account.json')),
+    'openai' => [
+        // AiAssistantController's "اسألني" shopping assistant — uses the
+        // ChatGPT Pro subscription's monthly API credit, not Claude. Empty
+        // until set — the controller returns 503 rather than ever calling
+        // the API with no key.
+        'key' => env('OPENAI_API_KEY'),
     ],
 
 ];

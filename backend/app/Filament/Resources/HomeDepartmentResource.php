@@ -25,75 +25,89 @@ class HomeDepartmentResource extends Resource
     protected static ?string $model = HomeDepartment::class;
 
     protected static string|\BackedEnum|null $navigationIcon   = 'heroicon-o-squares-2x2';
-    protected static ?string                 $navigationLabel  = 'أيقونات الأقسام بالرئيسية';
-    protected static \UnitEnum|string|null   $navigationGroup  = 'واجهة المتجر والتطبيق';
-    protected static ?int                    $navigationSort   = 3;
+    protected static ?string                 $navigationLabel  = 'أيقونات الأقسام';
+    protected static \UnitEnum|string|null   $navigationGroup  = 'واجهة التطبيق';
+    protected static ?int                    $navigationSort   = 2;
     protected static ?string                 $modelLabel       = 'أيقونة قسم';
-    protected static ?string                 $pluralModelLabel = 'أيقونات الأقسام بالرئيسية';
+    protected static ?string                 $pluralModelLabel = 'أيقونات قسم "الأقسام" بالرئيسية';
 
     public static function form(Schema $form): Schema
     {
         return $form->components([
+
             Select::make('source_type')
                 ->label('نوع الأيقونة')
                 ->options([
-                    'category' => 'قسم من المتجر',
+                    'category' => 'تصنيف من الكتالوج',
                     'tag'      => 'وسم (Tag)',
                 ])
                 ->default('category')
                 ->required()
-                ->live(),
+                ->live()
+                ->helperText('تصنيف يستخدم اسمه وصورته من كتالوج المنتجات تلقائياً — وسم يحتاج عنوان وأيقونة تحددها بنفسك'),
 
             Select::make('category_id')
-                ->label(fn ($get) => $get('source_type') === 'tag' ? 'اختر الوسم (Tag)' : 'اختر القسم')
+                ->label('التصنيف')
                 ->required()
                 ->searchable()
-                ->preload()
-                ->options(fn ($get) => $get('source_type') === 'tag'
-                    ? Tag::orderBy('name')->pluck('name', 'id')->toArray()
-                    : Category::with('parent')
-                        ->orderByRaw('CASE WHEN parent_id IS NULL THEN 0 ELSE 1 END ASC')
-                        ->orderBy('name')
-                        ->get()
-                        ->mapWithKeys(fn (Category $c) => [
-                            $c->id => $c->parent ? "↳ {$c->name} ({$c->parent->name})" : "📁 {$c->name} (رئيسي)",
-                        ])
-                        ->toArray()),
+                ->options(fn () => Category::treeOptions())
+                ->visible(fn ($get) => $get('source_type') === 'category')
+                ->helperText('اختر أي تصنيف (رئيسي أو حتى فرعي) ليظهر كأيقونة في قسم "الأقسام" بالصفحة الرئيسية'),
+
+            Select::make('category_id')
+                ->label('الوسم (Tag)')
+                ->required()
+                ->searchable()
+                ->options(fn () => Tag::pluck('name', 'id'))
+                ->visible(fn ($get) => $get('source_type') === 'tag')
+                ->helperText('اختر وسم — عند الضغط على الأيقونة بالتطبيق تفتح منتجات هذا الوسم'),
 
             Grid::make(2)->schema([
                 TextInput::make('title')
-                    ->label('عنوان مخصص للأيقونة (اختياري للقسم / إلزامي للوسم)')
+                    ->label('عنوان الأيقونة')
                     ->required(fn ($get) => $get('source_type') === 'tag')
-                    ->maxLength(50),
+                    ->maxLength(50)
+                    ->visible(fn ($get) => $get('source_type') === 'tag')
+                    ->placeholder('مثال: منتجات عضوية')
+                    ->helperText('يظهر تحت الأيقونة بالتطبيق'),
 
                 TextInput::make('icon')
-                    ->label('أيقونة (Emoji — اختياري)')
+                    ->label('أيقونة (Emoji)')
                     ->maxLength(10)
-                    ->placeholder('مثال: 🌿'),
+                    ->visible(fn ($get) => $get('source_type') === 'tag')
+                    ->placeholder('مثال: 🌿')
+                    ->helperText('تُستخدم فقط إذا ما رفعت صورة بالأسفل — اضغط Win + . لفتح لوحة الـ Emoji'),
             ]),
 
-            Grid::make(2)->schema([
-                FileUpload::make('image_path')
-                    ->label('ارفع صورة مخصصة (اختياري)')
-                    ->image()
-                    ->disk('public')
-                    ->directory('home-department-icons')
-                    ->maxSize(10240),
+            Grid::make(2)
+                ->visible(fn ($get) => $get('source_type') === 'tag')
+                ->schema([
+                    FileUpload::make('image_path')
+                        ->label('ارفع صورة (اختياري)')
+                        ->image()
+                        ->disk('public')
+                        ->directory('home-department-icons')
+                        ->acceptedFileTypes(['image/jpeg', 'image/png', 'image/webp'])
+                        ->maxSize(1024)
+                        ->helperText('صورة مربّعة يفضّل — أقصى حجم 1MB — إذا رفعت صورة تتجاهل الأيقونة (Emoji)'),
 
-                TextInput::make('external_url')
-                    ->label('أو رابط صورة خارجي (اختياري)')
-                    ->url()
-                    ->maxLength(500),
-            ]),
+                    TextInput::make('external_url')
+                        ->label('أو رابط صورة خارجي (اختياري)')
+                        ->url()
+                        ->placeholder('https://...')
+                        ->maxLength(500)
+                        ->helperText('إذا رفعت صورة أعلاه اتركه فارغاً'),
+                ]),
 
             Grid::make(2)->schema([
                 TextInput::make('sort_order')
                     ->label('ترتيب العرض')
                     ->numeric()
-                    ->default(0),
+                    ->default(0)
+                    ->helperText('الأصغر يظهر أولاً'),
 
                 Toggle::make('visible')
-                    ->label('مرئي في المتجر والتطبيق')
+                    ->label('مرئي في التطبيق')
                     ->default(true),
             ]),
         ]);
@@ -103,22 +117,31 @@ class HomeDepartmentResource extends Resource
     {
         return $table
             ->columns([
-                TextColumn::make('sort_order')->label('#')->sortable()->width(50),
-                ImageColumn::make('icon_image_url')->label('')->circular()->width(36)->height(36),
+                TextColumn::make('sort_order')
+                    ->label('#')
+                    ->sortable()
+                    ->width(50),
+                ImageColumn::make('icon_image_url')
+                    ->label('')
+                    ->circular()
+                    ->width(36)
+                    ->height(36),
                 TextColumn::make('source_type')
                     ->label('النوع')
-                    ->formatStateUsing(fn ($state) => $state === 'tag' ? 'وسم' : 'قسم')
+                    ->formatStateUsing(fn ($state) => $state === 'tag' ? 'وسم' : 'تصنيف')
                     ->badge(),
                 TextColumn::make('category_id')
-                    ->label('القسم / الوسم')
+                    ->label('التصنيف / الوسم')
                     ->formatStateUsing(function ($state, $record) {
                         if ($record->source_type === 'tag') {
-                            $name = Tag::find($state)?->name ?? "وسم #{$state}";
-                            return ($record->icon ? $record->icon . ' ' : '') . ($record->title ?: $name);
+                            $label = Tag::find($state)?->name ?? "Tag #$state";
+                            return ($record->icon ? $record->icon . ' ' : '') . ($record->title ?: $label);
                         }
-                        return $record->title ?: (Category::find($state)?->name ?? "قسم #{$state}");
+                        return Category::find($state)?->name ?? "ID: $state";
                     }),
-                IconColumn::make('visible')->label('مرئي')->boolean(),
+                IconColumn::make('visible')
+                    ->label('مرئي')
+                    ->boolean(),
             ])
             ->defaultSort('sort_order')
             ->reorderable('sort_order')

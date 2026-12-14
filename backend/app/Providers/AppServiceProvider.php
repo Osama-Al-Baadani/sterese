@@ -2,25 +2,7 @@
 
 namespace App\Providers;
 
-use App\Models\AppSetting;
-use App\Models\Banner;
-use App\Models\BrandSetting;
-use App\Models\BrowseSection;
-use App\Models\Category;
-use App\Models\DeliveryZone;
-use App\Models\Faq;
-use App\Models\HomeDepartment;
-use App\Models\HomeSection;
-use App\Models\HomeSectionBanner;
-use App\Models\OfferPage;
-use App\Models\Policy;
-use App\Models\Product;
-use App\Models\ProductQtyLimit;
-use App\Models\ProductVariation;
-use App\Models\Tag;
-use App\Support\StorefrontCache;
 use Filament\Support\Facades\FilamentTimezone;
-use Illuminate\Support\Facades\URL;
 use Illuminate\Support\ServiceProvider;
 
 class AppServiceProvider extends ServiceProvider
@@ -38,57 +20,13 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
-        // Everything is stored/computed in UTC (app.timezone stays UTC) —
-        // this only changes how Filament *displays* dates/times, converting
-        // them to Riyadh local time, without touching what's actually saved
-        // or how any date math elsewhere in the app works.
+        // app.timezone stays UTC — that's how every created_at/updated_at is
+        // actually stored, and changing it would reinterpret existing UTC
+        // rows as already-local on every future read. This only affects how
+        // Filament *displays* dateTime()/date()/time() columns and entries
+        // (every ->dateTime('d/m/Y H:i') across the admin resources) — the
+        // business is in Riyadh, so the panel should read in Riyadh time
+        // without every admin mentally adding 3 hours to what's on screen.
         FilamentTimezone::set('Asia/Riyadh');
-
-        if ($this->app->environment('production')) {
-            URL::forceScheme('https');
-        }
-
-        // Ensure Storage::disk('public')->url(...) matches the active request host/port (e.g. :8000 vs :8001)
-        if (!$this->app->runningInConsole() && request()->getHost()) {
-            config([
-                'filesystems.disks.public.url' => rtrim(request()->getSchemeAndHttpHost(), '/') . '/storage',
-            ]);
-        }
-
-        // Allow Livewire temporary upload previews for modern image extensions (.avif, .jfif, .heic, etc.)
-        $previewMimes = config('livewire.temporary_file_upload.preview_mimes', []);
-        config([
-            'livewire.temporary_file_upload.preview_mimes' => array_values(array_unique(array_merge(
-                is_array($previewMimes) ? $previewMimes : [],
-                ['avif', 'jfif', 'webp', 'svg', 'heic', 'heif'],
-            ))),
-        ]);
-
-        // Automatically bump storefront cache version & notify Next.js whenever
-        // any catalog, banner, section, or store configuration model changes.
-        $storefrontModels = [
-            Product::class,
-            ProductVariation::class,
-            Category::class,
-            BrandSetting::class,
-            Tag::class,
-            Banner::class,
-            HomeSection::class,
-            HomeSectionBanner::class,
-            HomeDepartment::class,
-            BrowseSection::class,
-            AppSetting::class,
-            DeliveryZone::class,
-            OfferPage::class,
-            Policy::class,
-            Faq::class,
-            ProductQtyLimit::class,
-        ];
-
-        $bump = static fn () => StorefrontCache::bump();
-        foreach ($storefrontModels as $modelClass) {
-            $modelClass::saved($bump);
-            $modelClass::deleted($bump);
-        }
     }
 }

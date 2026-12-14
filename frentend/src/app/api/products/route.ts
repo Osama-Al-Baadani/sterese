@@ -11,10 +11,13 @@ export async function GET(req: NextRequest) {
   const sp = req.nextUrl.searchParams;
   const ids = sp.get("ids");
   if (ids) {
-    // `fresh=1` (cart sync) skips the 300s data cache so a customer never
-    // checks out at a price or stock level that changed minutes ago.
-    const products = await getProducts({ include: ids, perPage: 100, fresh: sp.get("fresh") === "1" });
-    return NextResponse.json(products, sp.get("fresh") === "1" ? { headers: { "Cache-Control": "no-store" } } : undefined);
+    const isFresh = sp.get("fresh") === "1";
+    const products = await getProducts({ include: ids, perPage: 100, fresh: isFresh });
+    return NextResponse.json(products, {
+      headers: {
+        "Cache-Control": isFresh ? "no-store" : "public, s-maxage=60, stale-while-revalidate=300",
+      },
+    });
   }
 
   const orderby = sp.get("orderby");
@@ -38,6 +41,8 @@ export async function GET(req: NextRequest) {
     perPage: Number(sp.get("per_page") ?? "24") || 24,
   });
   return NextResponse.json(products, {
-    headers: { "Cache-Control": "no-store" },
+    headers: {
+      "Cache-Control": search ? "no-store" : "public, s-maxage=60, stale-while-revalidate=300",
+    },
   });
 }

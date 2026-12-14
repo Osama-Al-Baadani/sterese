@@ -11,12 +11,7 @@ class CreateBrandSetting extends CreateRecord
 
     protected function mutateFormDataBeforeCreate(array $data): array
     {
-        // Auto-generate a unique woo_brand_id for manually-created brands
-        // Use negative IDs to distinguish from real WooCommerce brands
-        if (empty($data['woo_brand_id'])) {
-            $data['woo_brand_id'] = null;
-        }
-        return $data;
+        return BrandSettingResource::denormalizeFromBrand($data);
     }
 
     protected function getRedirectUrl(): string

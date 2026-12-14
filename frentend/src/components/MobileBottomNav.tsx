@@ -42,7 +42,7 @@ export default function MobileBottomNav() {
             <Link
               key={href}
               href={href}
-              prefetch={true}
+              prefetch={false}
               className={`relative flex flex-col items-center gap-1 py-2.5 text-[11px] transition ${
                 active ? "font-extrabold text-brand-600" : "font-semibold text-navy-500 hover:text-navy-800"
               }`}

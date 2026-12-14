@@ -77,8 +77,9 @@ export default function ProductCardImageSlider({
             src={img.src}
             alt={isActive ? name : ""}
             fill
-            loading={i === 0 ? undefined : "eager"}
-            sizes="(min-width: 1024px) 20vw, 45vw"
+            loading={i === 0 ? "lazy" : "eager"}
+            decoding="async"
+            sizes="(min-width: 1024px) 192px, 160px"
             className={`object-contain p-3 transition-all duration-200 group-hover:scale-105 ${
               isActive ? "z-[1] opacity-100" : "pointer-events-none z-0 opacity-0"
             }`}

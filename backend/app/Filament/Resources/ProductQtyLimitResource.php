@@ -5,14 +5,13 @@ namespace App\Filament\Resources;
 use App\Filament\Resources\ProductQtyLimitResource\Pages;
 use App\Models\Product;
 use App\Models\ProductQtyLimit;
-use Filament\Actions\BulkActionGroup;
 use Filament\Actions\DeleteAction;
 use Filament\Actions\DeleteBulkAction;
+use Filament\Actions\BulkActionGroup;
 use Filament\Actions\EditAction;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
 use Filament\Resources\Resource;
-use Filament\Schemas\Components\Section;
 use Filament\Schemas\Schema;
 use Filament\Tables;
 use Filament\Tables\Table;
@@ -23,46 +22,38 @@ class ProductQtyLimitResource extends Resource
     protected static ?string $model = ProductQtyLimit::class;
 
     protected static string|\BackedEnum|null $navigationIcon   = 'heroicon-o-archive-box';
-    protected static ?string                 $navigationLabel  = 'حدود كميات المنتجات';
-    protected static \UnitEnum|string|null   $navigationGroup  = 'كتالوج المتجر';
+    protected static \UnitEnum|string|null $navigationGroup  = 'المنتجات';
+    protected static ?string                 $navigationLabel  = 'حدود الكميات';
     protected static ?string                 $modelLabel       = 'حد كمية';
-    protected static ?string                 $pluralModelLabel = 'حدود كميات المنتجات';
-    protected static ?int                    $navigationSort   = 5;
+    protected static ?string                 $pluralModelLabel = 'حدود الكميات';
+    protected static ?int                    $navigationSort   = 3;
 
     public static function form(Schema $form): Schema
     {
         return $form->components([
-            Section::make('تحديد الحد الأقصى لشراء منتج في السلة')->schema([
-                Select::make('woo_product_id')
-                    ->label('اختر المنتج')
-                    ->required()
-                    ->searchable()
-                    ->live()
-                    ->afterStateUpdated(function ($state, callable $set) {
-                        if ($state && ($product = Product::find($state))) {
-                            $set('product_name', $product->name);
-                        }
-                    })
-                    ->getSearchResultsUsing(fn (string $search) => Product::query()
-                        ->where('name', 'like', "%{$search}%")
-                        ->orWhere('sku', 'like', "%{$search}%")
-                        ->limit(30)
-                        ->pluck('name', 'id')
-                        ->toArray())
-                    ->getOptionLabelUsing(fn ($value) => Product::find($value)?->name ?? "منتج #{$value}"),
+            Select::make('product_id')
+                ->label('المنتج')
+                ->relationship('product', 'name')
+                ->searchable()
+                ->preload()
+                ->required()
+                ->live()
+                ->helperText(function ($state) {
+                    if (! $state) {
+                        return 'اختر منتجاً من الكتالوج المحلي.';
+                    }
+                    $hasWooId = Product::find($state)?->woo_product_id;
+                    return $hasWooId
+                        ? null
+                        : '⚠️ هذا المنتج ما له رقم WooCommerce مرتبط — الحد لن يُطبَّق بالتطبيق حالياً حتى تربطه من صفحة المنتج (لأن التطبيق لسه يقرأ من WooCommerce مباشرة).';
+                }),
 
-                TextInput::make('product_name')
-                    ->label('اسم المنتج (للمرجع)')
-                    ->required()
-                    ->maxLength(200),
-
-                TextInput::make('max_qty')
-                    ->label('الحد الأقصى للكمية في السلة الواحدة')
-                    ->numeric()
-                    ->required()
-                    ->minValue(1)
-                    ->helperText('يُطبَّق تلقائياً في الموقع والتطبيق'),
-            ])->columns(3),
+            TextInput::make('max_qty')
+                ->label('الحد الأقصى للكمية')
+                ->numeric()
+                ->required()
+                ->minValue(1)
+                ->helperText('أقل من الحد العالمي المحدد في إعدادات المتجر'),
         ]);
     }
 
@@ -71,12 +62,11 @@ class ProductQtyLimitResource extends Resource
         return $table
             ->columns([
                 Tables\Columns\TextColumn::make('woo_product_id')
-                    ->label('رقم المنتج')
+                    ->label('Product ID')
                     ->sortable(),
                 Tables\Columns\TextColumn::make('product_name')
                     ->label('اسم المنتج')
-                    ->searchable()
-                    ->weight('bold'),
+                    ->searchable(),
                 Tables\Columns\TextColumn::make('max_qty')
                     ->label('الحد الأقصى')
                     ->badge()
@@ -96,8 +86,7 @@ class ProductQtyLimitResource extends Resource
             ])
             ->bulkActions([
                 BulkActionGroup::make([
-                    DeleteBulkAction::make()->label('حذف المحدد')
-                        ->after(fn () => Cache::forget('app_config')),
+                    DeleteBulkAction::make()->label('حذف المحدد'),
                 ]),
             ]);
     }
@@ -109,5 +98,22 @@ class ProductQtyLimitResource extends Resource
             'create' => Pages\CreateProductQtyLimit::route('/create'),
             'edit'   => Pages\EditProductQtyLimit::route('/{record}/edit'),
         ];
+    }
+
+    /**
+     * Copy the selected Product's name/woo_product_id onto the qty-limit row, so the
+     * existing /api/app-config endpoint — which reads product_name/woo_product_id
+     * directly — keeps working unchanged.
+     */
+    public static function denormalizeFromProduct(array $data): array
+    {
+        $product = Product::find($data['product_id'] ?? null);
+
+        if ($product) {
+            $data['product_name'] = $product->name;
+            $data['woo_product_id'] = $product->woo_product_id;
+        }
+
+        return $data;
     }
 }

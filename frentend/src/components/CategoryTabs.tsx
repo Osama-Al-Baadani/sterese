@@ -74,7 +74,7 @@ function TabRow({
             <Link
               key={c.id}
               href={hrefFor(base, c.id)}
-              prefetch={true}
+              prefetch={false}
               onMouseEnter={() => onHoverCategory?.(c.id)}
               onTouchStart={() => onHoverCategory?.(c.id)}
               onClick={(e) => {
@@ -174,7 +174,7 @@ export default function CategoryTabs({
       {selectedId !== null && (
         <Link
           href={hrefFor(base, null)}
-          prefetch={true}
+          prefetch={false}
           onMouseEnter={() => onHoverCategory?.(null)}
           onClick={(e) => {
             if (onSelectCategory && isPlainClick(e)) {

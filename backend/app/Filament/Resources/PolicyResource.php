@@ -20,11 +20,12 @@ class PolicyResource extends Resource
 {
     protected static ?string $model = Policy::class;
 
-    protected static string|\BackedEnum|null $navigationIcon = 'heroicon-o-document-text';
+    protected static string|\BackedEnum|null $navigationIcon  = 'heroicon-o-document-text';
+    protected static \UnitEnum|string|null $navigationGroup = 'الإعدادات';
     protected static ?string $navigationLabel  = 'السياسات';
     protected static ?string $modelLabel       = 'سياسة';
     protected static ?string $pluralModelLabel = 'السياسات';
-    protected static ?int    $navigationSort   = 6;
+    protected static ?int    $navigationSort   = 3;
 
     public static function form(Schema $form): Schema
     {
@@ -44,6 +45,10 @@ class PolicyResource extends Resource
                     ->label('العنوان')
                     ->required()
                     ->maxLength(100),
+
+                TextInput::make('title_en')
+                    ->label('Title (English — optional)')
+                    ->maxLength(100),
             ])->columns(2),
 
             Section::make('الأقسام')->schema([
@@ -59,6 +64,13 @@ class PolicyResource extends Resource
                             ->required()
                             ->rows(4)
                             ->helperText('يمكن استخدام • للنقاط و \n للأسطر الجديدة'),
+                        TextInput::make('heading_en')
+                            ->label('Section heading (English — optional)')
+                            ->maxLength(100),
+                        Textarea::make('body_en')
+                            ->label('Section body (English — optional)')
+                            ->rows(4)
+                            ->helperText('تظهر بدون ترجمة بالعربي للعميل الإنجليزي لو تُركت فاضية.'),
                     ])
                     ->columns(1)
                     ->addActionLabel('إضافة قسم')

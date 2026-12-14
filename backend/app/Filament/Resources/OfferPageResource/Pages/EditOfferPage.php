@@ -16,6 +16,11 @@ class EditOfferPage extends EditRecord
         return [Actions\DeleteAction::make()->label('حذف')];
     }
 
+    protected function mutateFormDataBeforeSave(array $data): array
+    {
+        return OfferPageResource::denormalizeFromTag($data);
+    }
+
     protected function getRedirectUrl(): string
     {
         return $this->getResource()::getUrl('index');

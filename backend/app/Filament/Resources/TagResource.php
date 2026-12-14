@@ -2,65 +2,53 @@
 
 namespace App\Filament\Resources;
 
+use App\Filament\RelationManagers\ActivityLogRelationManager;
 use App\Filament\Resources\TagResource\Pages;
 use App\Models\Tag;
-use Filament\Actions\BulkActionGroup;
 use Filament\Actions\DeleteAction;
 use Filament\Actions\DeleteBulkAction;
+use Filament\Actions\BulkActionGroup;
 use Filament\Actions\EditAction;
 use Filament\Forms\Components\TextInput;
-use Filament\Forms\Components\Toggle;
 use Filament\Resources\Resource;
-use Filament\Schemas\Components\Grid;
-use Filament\Schemas\Components\Section;
 use Filament\Schemas\Schema;
-use Filament\Tables\Columns\TextColumn;
-use Filament\Tables\Columns\ToggleColumn;
+use Filament\Tables;
 use Filament\Tables\Table;
-use Illuminate\Database\Eloquent\Builder;
 
 class TagResource extends Resource
 {
     protected static ?string $model = Tag::class;
 
-    protected static string|\BackedEnum|null $navigationIcon   = 'heroicon-o-hashtag';
-    protected static ?string                 $navigationLabel  = 'الوسوم (Tags)';
-    protected static \UnitEnum|string|null   $navigationGroup  = 'كتالوج المتجر';
-    protected static ?int                    $navigationSort   = 4;
-    protected static ?string                 $modelLabel       = 'وسم';
-    protected static ?string                 $pluralModelLabel = 'الوسوم';
-
-    public static function getEloquentQuery(): Builder
-    {
-        return parent::getEloquentQuery()->withCount('products');
-    }
+    protected static string|\BackedEnum|null $navigationIcon = 'heroicon-o-hashtag';
+    protected static \UnitEnum|string|null $navigationGroup = 'المنتجات';
+    protected static ?string $navigationLabel = 'الوسوم';
+    protected static ?string $modelLabel = 'وسم';
+    protected static ?string $pluralModelLabel = 'الوسوم';
+    protected static ?int $navigationSort = 5;
 
     public static function form(Schema $form): Schema
     {
         return $form->components([
-            Section::make('بيانات الوسم')->schema([
-                Grid::make(2)->schema([
-                    TextInput::make('name')
-                        ->label('اسم الوسم (عربي)')
-                        ->required()
-                        ->maxLength(300)
-                        ->placeholder('مثال: عروض نهاية الأسبوع'),
+            TextInput::make('name')
+                ->label('اسم الوسم')
+                ->required()
+                ->maxLength(100),
 
-                    TextInput::make('name_en')
-                        ->label('اسم الوسم (إنجليزي — اختياري)')
-                        ->maxLength(300)
-                        ->placeholder('Example: Weekend Deals'),
+            TextInput::make('name_en')
+                ->label('الاسم بالإنجليزية (اختياري)')
+                ->maxLength(100)
+                ->helperText('يظهر لعملاء الموقع/التطبيق عند اختيار الإنجليزية — يبقى الاسم العربي إذا تُرك فارغاً'),
 
-                    TextInput::make('slug')
-                        ->label('الرابط المختصر (Slug)')
-                        ->maxLength(300)
-                        ->placeholder('يُولَّد تلقائياً إن تُرك فارغاً'),
+            TextInput::make('slug')
+                ->label('الرابط (Slug)')
+                ->maxLength(100)
+                ->unique(ignoreRecord: true)
+                ->helperText('اتركه فارغاً ليُنشأ تلقائياً من الاسم'),
 
-                    Toggle::make('is_active')
-                        ->label('مفعّل')
-                        ->default(true),
-                ]),
-            ]),
+            TextInput::make('woo_tag_id')
+                ->label('معرّف WooCommerce (اختياري)')
+                ->numeric()
+                ->helperText('اربطه فقط لو نفس الوسم موجود بووكومرس — تحتاجه صفحات العروض حالياً'),
         ]);
     }
 
@@ -68,28 +56,12 @@ class TagResource extends Resource
     {
         return $table
             ->columns([
-                TextColumn::make('id')
-                    ->label('#')
-                    ->sortable()
-                    ->width(60),
-
-                TextColumn::make('name')
-                    ->label('الوسم')
-                    ->description(fn (Tag $record) => $record->name_en ?: $record->slug)
-                    ->searchable(['name', 'name_en', 'slug'])
-                    ->sortable()
-                    ->weight('bold'),
-
-                TextColumn::make('products_count')
-                    ->label('المنتجات المرتبطة')
-                    ->sortable()
-                    ->badge()
-                    ->color(fn ($state) => $state > 0 ? 'success' : 'gray'),
-
-                ToggleColumn::make('is_active')
-                    ->label('مفعّل'),
+                Tables\Columns\TextColumn::make('name')->label('الاسم')->searchable()->sortable(),
+                Tables\Columns\TextColumn::make('slug')->label('Slug')->color('gray'),
+                Tables\Columns\TextColumn::make('woo_tag_id')->label('معرّف WooCommerce')->default('—'),
+                Tables\Columns\TextColumn::make('products_count')->label('عدد المنتجات')->counts('products'),
+                Tables\Columns\TextColumn::make('updated_at')->label('آخر تعديل')->dateTime('d/m/Y H:i')->sortable(),
             ])
-            ->defaultSort('id', 'desc')
             ->actions([
                 EditAction::make()->label('تعديل'),
                 DeleteAction::make()->label('حذف'),
@@ -101,12 +73,19 @@ class TagResource extends Resource
             ]);
     }
 
+    public static function getRelations(): array
+    {
+        return [
+            ActivityLogRelationManager::class,
+        ];
+    }
+
     public static function getPages(): array
     {
         return [
-            'index'  => Pages\ListTags::route('/'),
+            'index' => Pages\ListTags::route('/'),
             'create' => Pages\CreateTag::route('/create'),
-            'edit'   => Pages\EditTag::route('/{record}/edit'),
+            'edit' => Pages\EditTag::route('/{record}/edit'),
         ];
     }
 }

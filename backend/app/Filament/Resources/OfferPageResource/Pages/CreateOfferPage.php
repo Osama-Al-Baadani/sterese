@@ -10,6 +10,11 @@ class CreateOfferPage extends CreateRecord
 {
     protected static string $resource = OfferPageResource::class;
 
+    protected function mutateFormDataBeforeCreate(array $data): array
+    {
+        return OfferPageResource::denormalizeFromTag($data);
+    }
+
     protected function getRedirectUrl(): string
     {
         return $this->getResource()::getUrl('index');

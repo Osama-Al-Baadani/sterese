@@ -9,30 +9,25 @@ class CreateProduct extends CreateRecord
 {
     protected static string $resource = ProductResource::class;
 
+    protected array $selectedAttributes = [];
+
+    protected ?int $maxQtyPerCustomer = null;
+
     protected function mutateFormDataBeforeCreate(array $data): array
     {
-        $localFiles = array_values(array_filter(
-            is_array($data['images'] ?? null) ? $data['images'] : [],
-            fn ($v) => is_string($v) && trim($v) !== ''
-        ));
+        $this->selectedAttributes = $data['selected_attributes'] ?? [];
+        unset($data['selected_attributes']);
 
-        $externalUrls = [];
-        foreach (($data['external_image_urls'] ?? []) as $item) {
-            $url = trim((string) (is_array($item) ? ($item['url'] ?? '') : $item));
-            if ($url !== '' && (str_starts_with($url, 'http://') || str_starts_with($url, 'https://'))) {
-                $externalUrls[] = $url;
-            }
-        }
-
-        $data['images'] = array_values(array_unique(array_merge($localFiles, $externalUrls)));
-        unset($data['external_image_urls']);
+        $this->maxQtyPerCustomer = $data['max_qty_per_customer'] ?? null;
+        unset($data['max_qty_per_customer']);
 
         return $data;
     }
 
     protected function afterCreate(): void
     {
-        \App\Support\StorefrontCache::bump();
+        ProductResource::syncAttributeValues($this->record, $this->selectedAttributes);
+        ProductResource::syncQtyLimit($this->record, $this->maxQtyPerCustomer);
     }
 
     protected function getRedirectUrl(): string

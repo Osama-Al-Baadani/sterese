@@ -17,9 +17,9 @@ class CustomerAuthToken extends Model
     {
         $token = Str::random(64);
         static::create([
-            'token'       => $token,
-            'customer_id' => $customerId,
-            'phone'       => $phone,
+            'token'        => $token,
+            'customer_id'  => $customerId,
+            'phone'        => $phone,
             'last_used_at' => now(),
         ]);
         return $token;

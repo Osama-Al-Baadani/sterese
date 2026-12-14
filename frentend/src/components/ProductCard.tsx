@@ -43,6 +43,7 @@ function ProductCard({ product, locale }: { product: Product; locale: string }) 
       <div className="relative aspect-square overflow-hidden border-b border-navy-900/[0.05] bg-gradient-to-b from-slate-50/70 to-white">
         <Link
           href={`/product/${product.id}`}
+          prefetch={false}
           className="relative block h-full w-full"
         >
           <ProductCardImageSlider images={product.images} name={name} />
@@ -99,6 +100,7 @@ function ProductCard({ product, locale }: { product: Product; locale: string }) 
 
         <Link
           href={`/product/${product.id}`}
+          prefetch={false}
           className="line-clamp-2 min-h-[2.3rem] text-[13px] font-bold leading-snug text-navy-900 transition-colors group-hover:text-brand-700"
         >
           {name}

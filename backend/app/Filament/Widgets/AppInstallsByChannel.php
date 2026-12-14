@@ -6,12 +6,17 @@ use App\Models\AppInstall;
 use Filament\Widgets\TableWidget as BaseWidget;
 use Filament\Tables\Table;
 use Filament\Tables\Columns\TextColumn;
-use Illuminate\Database\Eloquent\Builder;
 
 class AppInstallsByChannel extends BaseWidget
 {
     protected static ?int $sort = 2;
     protected int|string|array $columnSpan = 'full';
+
+    // See StatsOverview — same unguarded-by-default dashboard widget gap.
+    public static function canView(): bool
+    {
+        return auth()->user()?->can('View:Dashboard') ?? false;
+    }
 
     public function table(Table $table): Table
     {
@@ -28,6 +33,15 @@ class AppInstallsByChannel extends BaseWidget
                     ->groupBy('platform', 'media_source')
                     ->orderByDesc('total')
             )
+            // Filament appends an implicit `order by app_installs.id` tiebreaker
+            // for stable sorting — but this query's `id` is a synthetic
+            // ROW_NUMBER() alias, not a real selected/grouped column, so under
+            // MySQL's only_full_group_by mode that tiebreaker fails outright
+            // (every load of this widget threw ER_WRONG_FIELD_WITH_GROUP, i.e.
+            // every dashboard view). Explicit sort above is already stable
+            // (platform+media_source pairs are unique per group) — no
+            // tiebreaker needed.
+            ->defaultKeySort(false)
             ->columns([
                 TextColumn::make('platform')
                     ->label('المنصة')

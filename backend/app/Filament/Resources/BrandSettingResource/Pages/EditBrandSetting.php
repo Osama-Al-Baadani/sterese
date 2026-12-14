@@ -9,6 +9,11 @@ class EditBrandSetting extends EditRecord
 {
     protected static string $resource = BrandSettingResource::class;
 
+    protected function mutateFormDataBeforeSave(array $data): array
+    {
+        return BrandSettingResource::denormalizeFromBrand($data);
+    }
+
     protected function getRedirectUrl(): string
     {
         return $this->getResource()::getUrl('index');

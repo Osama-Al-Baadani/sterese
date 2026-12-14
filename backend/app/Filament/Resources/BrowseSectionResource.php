@@ -21,23 +21,25 @@ class BrowseSectionResource extends Resource
 {
     protected static ?string $model = BrowseSection::class;
 
-    protected static string|\BackedEnum|null $navigationIcon   = 'heroicon-o-rectangle-group';
-    protected static ?string                 $navigationLabel  = 'أقسام شاشة التصفح';
-    protected static \UnitEnum|string|null   $navigationGroup  = 'واجهة المتجر والتطبيق';
-    protected static ?int                    $navigationSort   = 4;
+    protected static string|\BackedEnum|null $navigationIcon   = 'heroicon-o-squares-2x2';
+    protected static ?string                 $navigationLabel  = 'أقسام التصفح';
+    protected static \UnitEnum|string|null   $navigationGroup  = 'واجهة التطبيق';
+    protected static ?int                    $navigationSort   = 2;
     protected static ?string                 $modelLabel       = 'قسم تصفح';
     protected static ?string                 $pluralModelLabel = 'أقسام شاشة التصفح';
 
     public static function form(Schema $form): Schema
     {
         return $form->components([
+
             Grid::make(2)->schema([
                 Select::make('parent_category_id')
                     ->label('التصنيف الرئيسي')
                     ->required()
                     ->searchable()
-                    ->preload()
-                    ->options(fn () => Category::orderBy('name')->pluck('name', 'id')->toArray()),
+                    ->live()
+                    ->helperText('اختر التصنيف الأب الذي سيظهر كعنوان القسم')
+                    ->options(fn () => Category::where('is_active', true)->orderBy('name')->pluck('name', 'id')),
 
                 TextInput::make('title')
                     ->label('عنوان مخصص (اختياري)')
@@ -47,17 +49,17 @@ class BrowseSectionResource extends Resource
 
             Select::make('sub_category_ids')
                 ->label('التصنيفات الفرعية المعروضة')
-                ->helperText('اتركه فارغاً لعرض كل التصنيفات الفرعية تلقائياً')
+                ->helperText('اتركه فارغاً لعرض كل التصنيفات الفرعية تلقائياً — القائمة هنا تُظهر أبناء التصنيف الرئيسي المختار أعلاه فقط')
                 ->multiple()
                 ->searchable()
-                ->preload()
-                ->options(fn () => Category::orderBy('name')->pluck('name', 'id')->toArray()),
+                ->options(fn ($get) => Category::where('parent_id', $get('parent_category_id'))->orderBy('name')->pluck('name', 'id')),
 
             Grid::make(2)->schema([
                 TextInput::make('sort_order')
                     ->label('ترتيب العرض')
                     ->numeric()
-                    ->default(0),
+                    ->default(0)
+                    ->helperText('الأصغر يظهر أولاً'),
 
                 Toggle::make('visible')
                     ->label('مرئي في التطبيق')
@@ -70,17 +72,26 @@ class BrowseSectionResource extends Resource
     {
         return $table
             ->columns([
-                TextColumn::make('sort_order')->label('#')->sortable()->width(50),
+                TextColumn::make('sort_order')
+                    ->label('#')
+                    ->sortable()
+                    ->width(50),
                 TextColumn::make('parent_category_id')
                     ->label('التصنيف الرئيسي')
-                    ->formatStateUsing(fn ($state) => Category::find($state)?->name ?? "قسم #{$state}"),
+                    ->formatStateUsing(fn ($state) => Category::find($state)?->name ?? "ID: $state"),
                 TextColumn::make('title')
                     ->label('عنوان مخصص')
-                    ->placeholder('تلقائي'),
+                    ->placeholder('تلقائي')
+                    ->toggleable(),
                 TextColumn::make('sub_category_ids')
                     ->label('التصنيفات الفرعية')
-                    ->formatStateUsing(fn ($state) => (!is_array($state) || empty($state)) ? 'تلقائي (كل الأبناء)' : count($state) . ' تصنيف فرعي'),
-                IconColumn::make('visible')->label('مرئي')->boolean(),
+                    ->formatStateUsing(function ($state) {
+                        if (!is_array($state) || empty($state)) return 'تلقائي (كل الأبناء)';
+                        return count($state) . ' تصنيف فرعي';
+                    }),
+                IconColumn::make('visible')
+                    ->label('مرئي')
+                    ->boolean(),
             ])
             ->defaultSort('sort_order')
             ->reorderable('sort_order')

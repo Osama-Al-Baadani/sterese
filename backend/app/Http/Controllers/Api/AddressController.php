@@ -10,13 +10,14 @@ use Illuminate\Routing\Controller;
 class AddressController extends Controller
 {
     use AuthorizesCustomer;
-
+    //AddressController.php: إضافة وتعديل وحذف عناوين التوصيل الخاصة بالعميل.
     // GET /api/addresses?phone=05xxxxxxxx
     public function index(Request $request)
     {
         $phone = $request->query('phone');
-        if (!$phone) return response()->json(['error' => 'phone required'], 422);
-        $this->authorizeCustomerPhoneLenient($request, $phone);
+        if (!$phone)
+            return response()->json(['error' => 'phone required'], 422);
+        $this->authorizeCustomerPhone($request, $phone);
 
         $addresses = CustomerAddress::where('phone', $phone)
             ->orderByDesc('is_default')
@@ -30,16 +31,16 @@ class AddressController extends Controller
     public function store(Request $request)
     {
         $data = $request->validate([
-            'phone'        => 'required|string|max:20',
-            'label'        => 'required|in:home,work,friend,other',
+            'phone' => 'required|string|max:20',
+            'label' => 'required|in:home,work,friend,other',
             'address_text' => 'required|string',
-            'city'         => 'nullable|string',
-            'lat'          => 'nullable|numeric',
-            'lng'          => 'nullable|numeric',
-            'zone'         => 'nullable|string',
-            'is_default'   => 'boolean',
+            'city' => 'nullable|string',
+            'lat' => 'nullable|numeric',
+            'lng' => 'nullable|numeric',
+            'zone' => 'nullable|string',
+            'is_default' => 'boolean',
         ]);
-        $this->authorizeCustomerPhoneLenient($request, $data['phone']);
+        $this->authorizeCustomerPhone($request, $data['phone']);
 
         // Max 4 addresses per phone
         $count = CustomerAddress::where('phone', $data['phone'])->count();
@@ -60,16 +61,16 @@ class AddressController extends Controller
     public function update(Request $request, int $id)
     {
         $address = CustomerAddress::findOrFail($id);
-        $this->authorizeCustomerPhoneLenient($request, $address->phone);
+        $this->authorizeCustomerPhone($request, $address->phone);
 
         $data = $request->validate([
-            'label'        => 'sometimes|in:home,work,friend,other',
+            'label' => 'sometimes|in:home,work,friend,other',
             'address_text' => 'sometimes|string',
-            'city'         => 'nullable|string',
-            'lat'          => 'nullable|numeric',
-            'lng'          => 'nullable|numeric',
-            'zone'         => 'nullable|string',
-            'is_default'   => 'boolean',
+            'city' => 'nullable|string',
+            'lat' => 'nullable|numeric',
+            'lng' => 'nullable|numeric',
+            'zone' => 'nullable|string',
+            'is_default' => 'boolean',
         ]);
 
         if (!empty($data['is_default'])) {
@@ -84,7 +85,7 @@ class AddressController extends Controller
     public function destroy(Request $request, int $id)
     {
         $address = CustomerAddress::findOrFail($id);
-        $this->authorizeCustomerPhoneLenient($request, $address->phone);
+        $this->authorizeCustomerPhone($request, $address->phone);
 
         $address->delete();
         return response()->json(['ok' => true]);

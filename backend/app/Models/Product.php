@@ -2,284 +2,302 @@
 
 namespace App\Models;
 
+use App\Services\MeilisearchService;
 use Illuminate\Database\Eloquent\Model;
-use Illuminate\Database\Eloquent\Relations\BelongsTo;
-use Illuminate\Database\Eloquent\Relations\BelongsToMany;
-use Illuminate\Database\Eloquent\Relations\HasMany;
-use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Spatie\Activitylog\LogOptions;
+use Spatie\Activitylog\Traits\LogsActivity;
 
 class Product extends Model
 {
+    use LogsActivity;
+
+    public function getActivitylogOptions(): LogOptions
+    {
+        return LogOptions::defaults()
+            ->logFillable()
+            ->logExcept(['images'])
+            ->logOnlyDirty()
+            ->dontSubmitEmptyLogs()
+            ->useLogName('product');
+    }
+
     protected $fillable = [
-        'brand_setting_id',
         'name',
         'name_en',
         'slug',
         'sku',
-        'barcode',
+        'woo_product_id',
         'unit',
-        'bundle_qty',
+        'barcode',
         'type',
-        'status',
-        'published_at',
-        'featured',
-        'short_description',
-        'short_description_en',
         'description',
         'description_en',
-        'price',
+        'short_description',
+        'short_description_en',
         'regular_price',
         'sale_price',
-        'cost_price',
-        'on_sale',
         'stock_status',
         'stock_quantity',
-        'security_stock',
-        'manage_stock',
-        'backorder',
-        'requires_shipping',
-        'weight_value',
-        'weight_unit',
-        'height_value',
-        'width_value',
-        'depth_value',
-        'dimension_unit',
+        'low_stock_threshold',
+        'brand_id',
+        'bundle_qty',
+        'images',
         'average_rating',
         'rating_count',
         'total_sales',
+        'is_featured',
+        'is_active',
         'sort_order',
-        'images',
-        'related_product_ids',
-        'woo_product_id',
+        // حقول إضافية لحفظ كامل بيانات ملف الإكسل
+        'external_id',
+        'item_number',
+        'discount_percent',
+        'show_arrival_time',
+        'display_tags',
+        'category_slugs',
+        'external_category_ids',
+        'source_url',
+        'extra_data',
     ];
 
     protected $casts = [
-        'brand_setting_id'    => 'integer',
-        'bundle_qty'          => 'integer',
-        'published_at'        => 'date',
-        'featured'            => 'boolean',
-        'price'               => 'decimal:2',
-        'regular_price'       => 'decimal:2',
-        'sale_price'          => 'decimal:2',
-        'cost_price'          => 'decimal:2',
-        'on_sale'             => 'boolean',
-        'stock_quantity'      => 'integer',
-        'security_stock'      => 'integer',
-        'manage_stock'        => 'boolean',
-        'backorder'           => 'boolean',
-        'requires_shipping'   => 'boolean',
-        'weight_value'        => 'decimal:2',
-        'height_value'        => 'decimal:2',
-        'width_value'         => 'decimal:2',
-        'depth_value'         => 'decimal:2',
-        'average_rating'      => 'decimal:2',
-        'rating_count'        => 'integer',
-        'total_sales'         => 'integer',
-        'sort_order'          => 'integer',
-        'images'              => 'array',
-        'related_product_ids' => 'array',
+        'images' => 'array',
+        'regular_price' => 'float',
+        'sale_price' => 'float',
+        'stock_quantity' => 'integer',
+        'low_stock_threshold' => 'integer',
+        'bundle_qty' => 'integer',
+        'average_rating' => 'float',
+        'rating_count' => 'integer',
+        'total_sales' => 'integer',
+        'is_featured' => 'boolean',
+        'is_active' => 'boolean',
+        'sort_order' => 'integer',
+        'discount_percent' => 'float',
+        'show_arrival_time' => 'boolean',
+        'extra_data' => 'array',
     ];
 
     protected static function booted(): void
     {
-        static::saving(function (self $product) {
-            $rawSlug = trim((string) ($product->slug ?: ($product->name_en ?: $product->name)));
-            $product->slug = static::uniqueSlug($rawSlug, $product->exists ? $product->id : null);
-
-            $regular = (float) ($product->regular_price ?? 0);
-            $sale = $product->sale_price !== null && $product->sale_price !== '' ? (float) $product->sale_price : null;
-
-            if ($sale !== null && $sale > 0 && ($regular <= 0 || $sale < $regular)) {
-                $product->on_sale = true;
-                $product->price = $sale;
-                if ($regular <= 0) {
-                    $product->regular_price = $sale;
-                }
-            } else {
-                $product->on_sale = false;
-                $product->sale_price = null;
-                $product->price = $regular;
-            }
-
-            if ($product->manage_stock && $product->stock_quantity !== null) {
-                $product->stock_status = $product->stock_quantity > 0 ? 'instock' : 'outofstock';
-            }
-
-            if (!$product->manage_stock) {
-                $product->stock_status = $product->stock_status ?: 'instock';
+        static::creating(function (Product $product) {
+            if (empty($product->slug)) {
+                $product->slug = static::generateUniqueSlug($product->name);
             }
         });
 
-        static::saved(fn () => \App\Support\StorefrontCache::bump());
-        static::deleted(fn () => \App\Support\StorefrontCache::bump());
+        // Synchronous, not queued — see MeilisearchService's own doc
+        // comment for why (a localhost HTTP call is fast enough that a
+        // queue just adds the documented stale-worker-class risk for no
+        // real benefit here), and every call there is already wrapped
+        // against failure so a Meilisearch hiccup can't fail a product
+        // save.
+        static::saved(fn (Product $product) => (new MeilisearchService())->indexProduct($product));
+        static::deleted(fn (Product $product) => (new MeilisearchService())->deleteProduct($product->id));
     }
 
-    public static function uniqueSlug(string $raw, ?int $ignoreId = null): string
+    public static function generateUniqueSlug(string $name): string
     {
-        $base = trim((string) preg_replace('/[^\p{Arabic}a-z0-9]+/iu', '-', mb_strtolower($raw)), '-');
-        if ($base === '') {
-            $base = 'product-' . Str::lower(Str::random(6));
-        }
-
+        $base = Str::slug($name);
         $slug = $base;
-        $counter = 2;
-        while (
-            static::where('slug', $slug)
-                ->when($ignoreId, fn ($q) => $q->where('id', '!=', $ignoreId))
-                ->exists()
-        ) {
-            $slug = "{$base}-{$counter}";
-            $counter++;
+        $i = 1;
+        while (static::where('slug', $slug)->exists()) {
+            $slug = "{$base}-" . (++$i);
         }
-
         return $slug;
     }
 
-    public function brand(): BelongsTo
+    public function categories()
     {
-        return $this->belongsTo(BrandSetting::class, 'brand_setting_id');
+        return $this->belongsToMany(Category::class, 'category_product');
     }
 
-    public function categories(): BelongsToMany
+    /** Extra real barcodes beyond the primary `barcode` column — see product_barcodes migration. */
+    public function barcodes()
     {
-        return $this->belongsToMany(Category::class, 'product_category');
+        return $this->hasMany(ProductBarcode::class);
     }
 
-    public function tags(): BelongsToMany
+    /** Matches the primary barcode, an alternate one, or the SKU — the one lookup every barcode-scan entry point should share. */
+    public static function findByAnyCode(string $code): ?self
+    {
+        $product = static::matchCode($code);
+        if ($product) {
+            return $product;
+        }
+
+        // UPC-A (12 digits) and EAN-13 (13 digits, leading "0" + the same
+        // 12 digits) are the same physical barcode — many camera/laser
+        // scanners normalize one to the other depending on symbology
+        // settings, so a product saved under one form silently never
+        // matched a scan reported in the other (every such mismatch starts
+        // with a "0" on one side). Try the equivalent form once before
+        // giving up.
+        if (ctype_digit($code)) {
+            if (strlen($code) === 13 && $code[0] === '0') {
+                return static::matchCode(substr($code, 1));
+            }
+            if (strlen($code) === 12) {
+                return static::matchCode('0' . $code);
+            }
+        }
+
+        return null;
+    }
+
+    private static function matchCode(string $code): ?self
+    {
+        return static::where('barcode', $code)
+            ->orWhere('sku', $code)
+            ->orWhereHas('barcodes', fn ($q) => $q->where('barcode', $code))
+            ->first();
+    }
+
+    /** True if $code is already in use as anyone's primary or alternate barcode — guards against aliasing a code onto the wrong product. */
+    public static function barcodeIsTaken(string $code): bool
+    {
+        return static::where('barcode', $code)->exists() || ProductBarcode::where('barcode', $code)->exists();
+    }
+
+    public function brand()
+    {
+        return $this->belongsTo(Brand::class);
+    }
+
+    public function variations()
+    {
+        return $this->hasMany(ProductVariation::class);
+    }
+
+    public function mediaLibraryItems()
+    {
+        return $this->hasMany(MediaLibraryItem::class);
+    }
+
+    public function attributeValues()
+    {
+        return $this->belongsToMany(AttributeValue::class, 'product_attribute_value')
+            ->withPivot('attribute_id');
+    }
+
+    /** Selected attribute values grouped by attribute_id, e.g. [1 => [3, 4], 2 => [7, 8]] */
+    public function selectedAttributeValueIdsByAttribute(): array
+    {
+        return $this->attributeValues()
+            ->get(['attribute_values.id', 'attribute_values.attribute_id'])
+            ->groupBy('attribute_id')
+            ->map(fn ($values) => $values->pluck('id')->all())
+            ->all();
+    }
+
+    public function getMainImageUrlAttribute(): ?string
+    {
+        $path = $this->images[0] ?? null;
+        if (!$path) {
+            return null;
+        }
+        if (str_starts_with($path, 'http://') || str_starts_with($path, 'https://')) {
+            return $path;
+        }
+        return Storage::disk('public')->url($path);
+    }
+
+    public function tags()
     {
         return $this->belongsToMany(Tag::class, 'product_tag');
     }
 
-    public function variations(): HasMany
+    /** Products manually curated to show as "related" to this one. */
+    public function relatedProducts()
     {
-        return $this->hasMany(ProductVariation::class)->orderBy('sort_order');
+        return $this->belongsToMany(Product::class, 'product_related', 'product_id', 'related_product_id');
     }
 
-    public function qtyLimit(): HasOne
+    public function getIsLowStockAttribute(): bool
     {
-        return $this->hasOne(ProductQtyLimit::class, 'woo_product_id', 'id');
+        if ($this->low_stock_threshold === null || $this->stock_quantity === null) {
+            return false;
+        }
+        return $this->stock_quantity <= $this->low_stock_threshold;
     }
 
-    public function getPrimaryImageUrlAttribute(): ?string
+    public function getIsOnSaleAttribute(): bool
     {
-        $urls = $this->resolvedImageUrls();
-        return $urls[0] ?? null;
+        return $this->sale_price !== null && $this->sale_price < $this->regular_price;
     }
 
     /**
-     * @return string[]
+     * Must be called inside DB::transaction() — lockForUpdate() only holds
+     * for the enclosing transaction's life. Decrements stock_quantity per
+     * item for every product that actually has stock tracked (stock_quantity
+     * !== null, same convention as getIsLowStockAttribute() above); untracked
+     * products are left alone. Row-locks each product for the transaction's
+     * duration, so two concurrent orders for the last unit serialize instead
+     * of racing to a negative count — the second one correctly sees the
+     * already-depleted stock and comes back as a shortfall.
+     *
+     * @param  array<array{id:int, quantity:int}>  $items
+     * @return array<array{product: Product, requested: int}> items that
+     *         couldn't be fully decremented — empty means it all succeeded.
      */
-    public function resolvedImageUrls(): array
+    public static function decrementStockForItems(array $items): array
     {
-        $rawImages = $this->images ?? [];
-        if (!is_array($rawImages)) {
-            return [];
-        }
-
-        $urls = [];
-        foreach ($rawImages as $entry) {
-            $src = is_array($entry) ? ($entry['src'] ?? $entry['url'] ?? null) : $entry;
-            if (!is_string($src) || trim($src) === '') {
+        $shortfalls = [];
+        foreach ($items as $item) {
+            $product = static::where('id', $item['id'])->lockForUpdate()->first();
+            if (! $product || $product->stock_quantity === null) {
                 continue;
             }
-            $src = trim($src);
-            if (str_starts_with($src, 'http://') || str_starts_with($src, 'https://')) {
-                $urls[] = $src;
-            } else {
-                $urls[] = Storage::disk('public')->url($src);
+            $qty = (int) $item['quantity'];
+            if ($product->stock_quantity < $qty) {
+                $shortfalls[] = ['product' => $product, 'requested' => $qty];
+                continue;
+            }
+            $product->decrement('stock_quantity', $qty);
+            if ($product->stock_quantity <= 0) {
+                $product->update(['stock_status' => 'outofstock']);
             }
         }
-
-        return $urls;
+        return $shortfalls;
     }
 
-    public function toApiArray(bool $includeVariations = false): array
+    /**
+     * Inverse of decrementStockForItems() — for giving stock back (an
+     * edited order reduces or removes a line, a cancelled order, etc.).
+     * Same tracked/untracked convention (stock_quantity === null is left
+     * alone) and same lockForUpdate()-inside-a-transaction requirement.
+     * Never fails/returns shortfalls — adding stock back can't conflict.
+     *
+     * @param  array<array{id:int, quantity:int}>  $items
+     */
+    public static function restockForItems(array $items): void
     {
-        $images = array_map(fn (string $url) => ['src' => $url], $this->resolvedImageUrls());
-
-        $brands = [];
-        if ($this->relationLoaded('brand') ? $this->brand : $this->brand()->first()) {
-            $b = $this->brand;
-            if ($b && $b->is_active) {
-                $brands[] = [
-                    'id'      => $b->id,
-                    'name'    => $b->name,
-                    'name_en' => $b->name_en,
-                    'slug'    => $b->slug,
-                    'image'   => $b->resolved_image,
-                ];
+        foreach ($items as $item) {
+            $product = static::where('id', $item['id'])->lockForUpdate()->first();
+            if (! $product || $product->stock_quantity === null) {
+                continue;
+            }
+            $qty = (int) $item['quantity'];
+            if ($qty <= 0) {
+                continue;
+            }
+            $product->increment('stock_quantity', $qty);
+            if ($product->stock_status === 'outofstock' && $product->stock_quantity > 0) {
+                $product->update(['stock_status' => 'instock']);
             }
         }
+    }
 
-        $categories = ($this->relationLoaded('categories') ? $this->categories : $this->categories()->get())
-            ->map(fn (Category $c) => [
-                'id'      => $c->id,
-                'name'    => $c->name,
-                'name_en' => $c->name_en,
-                'slug'    => $c->slug,
-            ])
-            ->values()
-            ->all();
+    public function qtyLimit()
+    {
+        return $this->hasOne(ProductQtyLimit::class);
+    }
 
-        $tags = ($this->relationLoaded('tags') ? $this->tags : $this->tags()->get())
-            ->map(fn (Tag $t) => [
-                'id'      => $t->id,
-                'name'    => $t->name,
-                'name_en' => $t->name_en,
-                'slug'    => $t->slug,
-            ])
-            ->values()
-            ->all();
-
-        $relatedIds = collect($this->related_product_ids ?? [])
-            ->map(fn ($id) => (int) $id)
-            ->filter(fn (int $id) => $id > 0 && $id !== $this->id)
-            ->unique()
-            ->values()
-            ->all();
-
-        $payload = [
-            'id'                   => $this->id,
-            'name'                 => $this->name,
-            'name_en'              => $this->name_en,
-            'slug'                 => $this->slug,
-            'sku'                  => $this->sku,
-            'barcode'              => $this->barcode,
-            'unit'                 => $this->unit,
-            'type'                 => $this->type ?: 'simple',
-            'status'               => $this->status ?: 'publish',
-            'description'          => $this->description,
-            'description_en'       => $this->description_en,
-            'short_description'    => $this->short_description,
-            'short_description_en' => $this->short_description_en,
-            'price'                => (string) $this->price,
-            'regular_price'        => (string) $this->regular_price,
-            'sale_price'           => $this->on_sale && $this->sale_price !== null ? (string) $this->sale_price : null,
-            'on_sale'              => (bool) $this->on_sale,
-            'stock_status'         => $this->stock_status ?: 'instock',
-            'stock_quantity'       => $this->manage_stock ? $this->stock_quantity : null,
-            'featured'             => (bool) $this->featured,
-            'bundle_qty'           => $this->bundle_qty,
-            'average_rating'       => number_format((float) $this->average_rating, 2, '.', ''),
-            'rating_count'         => (int) $this->rating_count,
-            'total_sales'          => (int) $this->total_sales,
-            'images'               => $images,
-            'categories'           => $categories,
-            'tags'                 => $tags,
-            'related_product_ids'  => $relatedIds,
-            'brands'               => $brands,
-        ];
-
-        if ($includeVariations || $this->type === 'variable') {
-            $variations = ($this->relationLoaded('variations') ? $this->variations : $this->variations()->get())
-                ->map(fn (ProductVariation $v) => $v->toApiArray())
-                ->values()
-                ->all();
-            $payload['variations'] = $variations;
-        }
-
-        return $payload;
+    /** Per-branch stock overrides — unused until a second branch is live. */
+    public function branchStock()
+    {
+        return $this->hasMany(ProductBranchStock::class);
     }
 }

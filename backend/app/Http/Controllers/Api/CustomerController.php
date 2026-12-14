@@ -7,40 +7,35 @@ use App\Http\Controllers\Controller;
 use App\Models\AppSetting;
 use App\Models\Coupon;
 use App\Models\Customer;
+use App\Models\CustomerAddress;
 use App\Models\CustomerAuthToken;
 use App\Models\Order;
-use App\Models\Product;
 use App\Models\WelcomeOfferClaim;
-use App\Services\WooCommerceService;
+use App\Services\FcmService;
+use Illuminate\Database\QueryException;
+use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 
+/*
+ * الملف: CustomerController.php
+ * العمليات داخل الملف (14 عملية API + دالة مساعدة):
+ * 1. إدارة حساب العميل: findByPhone, createCustomer, getCustomer, updateCustomer, deleteCustomer
+ * 2. المحفظة الإلكترونية: walletBalance, walletCredit, walletDebit
+ * 3. إشعارات الجوال (FCM): saveFcmToken
+ * 4. العرض الترحيبي والكوبونات: welcomeOffer, generateWelcomeCoupon
+ * 5. الطلبات القديمة في WooCommerce: woo, getOrder, updateOrderItems, cancelOrder
+ */
 class CustomerController extends Controller
 {
     use AuthorizesCustomer;
 
-    // POST /api/auth/login
-    public function login(Request $request)
-    {
-        $request->validate([
-            'phone'    => 'required|string',
-            'password' => 'required|string',
-        ]);
+    // ── 1. إدارة حساب العميل (Account & Profile) ───────────────────────────────
 
-        $phone = Customer::normalizePhone($request->phone);
-        $customer = Customer::where('phone', $phone)->where('is_active', true)->first();
-
-        if (!$customer || empty($customer->password) || !Hash::check($request->password, $customer->password)) {
-            return response()->json(['message' => 'رقم الجوال أو كلمة المرور غير صحيحة'], 401);
-        }
-
-        $token = CustomerAuthToken::issue($customer->id, $customer->phone);
-        return response()->json($customer->toApiArray($token));
-    }
-
-    // GET /api/customers/find?phone=05xxxxxxxx
+    // [من ضمن عمليات: إدارة حساب العميل] | اسم الدالة: findByPhone | الرابط: GET /api/customers/find?phone=05xxxxxxxx
+    // الوظيفة: البحث عن عميل برقم الجوال بعد توحيد صيغته؛ تُرجع البيانات الكاملة لصاحب الرقم فقط، أو حالة الطلبات السابقة لغيره لحماية الخصوصية.
     public function findByPhone(Request $request)
     {
         $phone = $request->query('phone');
@@ -48,21 +43,28 @@ class CustomerController extends Controller
             return response()->json(['message' => 'phone required'], 422);
         }
 
-        $normalized = Customer::normalizePhone($phone);
-        $core = preg_replace('/^0/', '', $normalized);
-        $variants = ["0{$core}", "+966{$core}", "966{$core}", $core];
+        $normalized = preg_replace('/^(00966|\+966|0)/', '', $phone);
+        $localPhone = "0$normalized";
 
-        $hasOrders = Order::whereIn('status', ['paid', 'cod', 'shipped', 'delivered', 'confirmed'])
-            ->where(function ($q) use ($variants) {
-                foreach ($variants as $v) {
-                    $q->orWhere('customer_phone', 'like', "%{$v}");
-                }
-            })->exists();
+        $hasOrders = Order::whereIn('status', ['paid', 'shipped', 'delivered', 'confirmed', 'cod'])
+            ->where('customer_phone', 'like', "%$normalized")
+            ->exists();
 
-        $customer = Customer::where('phone', $normalized)->first();
+        $ownerPhone = $this->verifiedPhone($request);
+        $isOwner = $ownerPhone !== null
+            && static::normalizePhoneForAuth($ownerPhone) === static::normalizePhoneForAuth($localPhone);
+
+        $customer = Customer::where('phone', $localPhone)->first();
+
+        if ($customer && !$isOwner) {
+            return response()->json([
+                'has_previous_orders' => $hasOrders || $customer->has_previous_orders,
+            ]);
+        }
+
         if ($customer) {
             $data = $customer->toApiArray();
-            $data['has_previous_orders'] = $hasOrders;
+            $data['has_previous_orders'] = $hasOrders || $customer->has_previous_orders;
             return response()->json($data);
         }
 
@@ -73,70 +75,30 @@ class CustomerController extends Controller
         return response()->json(null);
     }
 
-    // POST /api/customers
+    // [من ضمن عمليات: إدارة حساب العميل] | اسم الدالة: createCustomer | الرابط: POST /api/customers
+    // الوظيفة: إنشاء حساب عميل جديد بعد التحقق من البيانات والتأكد من عدم تسجيل رقم الجوال مسبقاً.
     public function createCustomer(Request $request)
     {
-        $request->validate([
-            'phone'      => 'required|string|max:30',
-            'first_name' => 'nullable|string|max:150',
-            'last_name'  => 'nullable|string|max:150',
-            'email'      => 'nullable|email|max:255',
-            'password'   => 'nullable|string|min:6|max:100',
+        $data = $request->validate([
+            'first_name' => 'required|string|max:255',
+            'phone' => 'required|string|max:20',
+            'email' => 'nullable|email|max:255',
         ]);
 
-        $phone = Customer::normalizePhone($request->phone);
-        if (Customer::where('phone', $phone)->exists()) {
-            return response()->json(['message' => 'رقم الجوال مسجل مسبقاً'], 409);
+        $existing = Customer::where('phone', $data['phone'])->first();
+        if ($existing) {
+            return response()->json(['code' => 'customer_exists', 'message' => 'الحساب موجود مسبقاً'], 400);
         }
 
-        $customer = Customer::create([
-            'phone'      => $phone,
-            'first_name' => (string) $request->input('first_name', $request->input('billing.first_name', '')),
-            'last_name'  => (string) $request->input('last_name', $request->input('billing.last_name', '')),
-            'email'      => $request->input('email') ?: "{$phone}@customers.storeseco.com",
-            'password'   => $request->input('password'),
-            'is_active'  => true,
-        ]);
-
-        $token = CustomerAuthToken::issue($customer->id, $phone);
-        return response()->json($customer->toApiArray($token, empty($customer->first_name)), 201);
+        $customer = Customer::create($data);
+        return response()->json($customer->toApiArray(), 201);
     }
 
-    // PUT /api/customers/{id}
-    public function updateCustomer(Request $request, int $id)
-    {
-        $this->authorizeCustomerLenient($request, $id);
-
-        $customer = Customer::find($id);
-        if (!$customer) {
-            return response()->json(['message' => 'العميل غير موجود'], 404);
-        }
-
-        $updates = [];
-        if ($request->has('first_name')) {
-            $updates['first_name'] = (string) $request->input('first_name');
-        } elseif ($request->has('billing.first_name')) {
-            $updates['first_name'] = (string) $request->input('billing.first_name');
-        }
-
-        if ($request->has('last_name')) {
-            $updates['last_name'] = (string) $request->input('last_name');
-        }
-        if ($request->filled('email')) {
-            $updates['email'] = (string) $request->input('email');
-        }
-
-        if (!empty($updates)) {
-            $customer->update($updates);
-        }
-
-        return response()->json($customer->fresh()->toApiArray());
-    }
-
-    // GET /api/customers/{id}
+    // [من ضمن عمليات: إدارة حساب العميل] | اسم الدالة: getCustomer | الرابط: GET /api/customers/{id}
+    // الوظيفة: جلب بيانات الملف الشخصي للعميل بعد التحقق من هويته.
     public function getCustomer(Request $request, int $id)
     {
-        $this->authorizeCustomerLenient($request, $id);
+        $this->authorizeCustomer($request, $id);
 
         $customer = Customer::find($id);
         if (!$customer) {
@@ -146,305 +108,270 @@ class CustomerController extends Controller
         return response()->json($customer->toApiArray());
     }
 
-    // GET /api/wallet/{id}
+    // [من ضمن عمليات: إدارة حساب العميل] | اسم الدالة: updateCustomer | الرابط: PUT /api/customers/{id}
+    // الوظيفة: تحديث بيانات العميل الشخصية (الاسم الأول، الاسم الأخير، البريد الإلكتروني) بعد التحقق من هويته.
+    public function updateCustomer(Request $request, int $id)
+    {
+        $this->authorizeCustomer($request, $id);
+
+        $customer = Customer::find($id);
+        if (!$customer) {
+            return response()->json(['message' => 'العميل غير موجود'], 404);
+        }
+
+        $data = $request->validate([
+            'first_name' => 'sometimes|string|max:255',
+            'last_name' => 'sometimes|nullable|string|max:255',
+            'email' => 'sometimes|nullable|email|max:255',
+        ]);
+
+        $customer->update($data);
+
+        return response()->json($customer->fresh()->toApiArray());
+    }
+
+    // [من ضمن عمليات: إدارة حساب العميل] | اسم الدالة: deleteCustomer | الرابط: DELETE /api/customers/{id}
+    // الوظيفة: حذف حساب العميل نهائياً مع مسح توكنات الدخول، العناوين المحفوظة، ورمز الإشعارات (متوافق مع شروط App Store).
+    public function deleteCustomer(Request $request, int $id)
+    {
+        $this->authorizeCustomer($request, $id);
+
+        $customer = Customer::find($id);
+        if (!$customer) {
+            return response()->json(['message' => 'العميل غير موجود'], 404);
+        }
+
+        CustomerAuthToken::where('customer_id', $id)->delete();
+        CustomerAddress::where('phone', $customer->phone)->delete();
+        DB::table('customer_fcm_tokens')->where('phone', $customer->phone)->delete();
+        $customer->delete();
+
+        return response()->json(['ok' => true]);
+    }
+
+    // ── 2. المحفظة الإلكترونية (Wallet) ─────────────────────────────────────────
+
+    // [من ضمن عمليات: المحفظة الإلكترونية] | اسم الدالة: walletBalance | الرابط: GET /api/wallet/{id}
+    // الوظيفة: الاستعلام عن الرصيد الحالي لمحفظة العميل بعد التحقق من هويته.
     public function walletBalance(Request $request, int $id)
     {
         $this->authorizeCustomer($request, $id);
 
         $customer = Customer::find($id);
-        return response()->json([
-            'customer_id' => $id,
-            'balance'     => $customer ? (float) $customer->wallet_balance : 0.0,
-            'currency'    => 'SAR',
-        ]);
+        if (!$customer) {
+            return response()->json(['message' => 'العميل غير موجود'], 404);
+        }
+
+        return response()->json(['balance' => $customer->wallet_balance]);
     }
 
-    // POST /api/wallet/{id}/credit (server-verified topups are handled via WalletTopupController + PayMob webhook)
+    // [من ضمن عمليات: المحفظة الإلكترونية] | اسم الدالة: walletCredit | الرابط: POST /api/wallet/{id}/credit
+    // الوظيفة: إضافة رصيد إلى محفظة العميل وإرسال إشعار فوري لجواله عبر Firebase بالرصيد الجديد.
     public function walletCredit(Request $request, int $id)
     {
         $this->authorizeCustomer($request, $id);
-        return response()->json(['message' => 'يرجى استخدام بوابة شحن المحفظة المباشرة'], 422);
+        $request->validate(['amount' => 'required|numeric|min:0.01', 'note' => 'nullable|string']);
+
+        $customer = Customer::find($id);
+        if (!$customer) {
+            return response()->json(['message' => 'العميل غير موجود'], 404);
+        }
+
+        $customer->increment('wallet_balance', $request->amount);
+        $balance = $customer->fresh()->wallet_balance;
+
+        $fcmToken = DB::table('customer_fcm_tokens')->where('phone', $customer->phone)->value('fcm_token');
+        if ($fcmToken) {
+            rescue(fn() => (new FcmService())->sendToDevice(
+                $fcmToken,
+                '💰 تم إضافة رصيد للمحفظة',
+                "تمت إضافة {$request->amount} ر.س إلى محفظتك. رصيدك الحالي: {$balance} ر.س",
+                ['type' => 'wallet', 'route' => '/profile'],
+            ));
+        }
+
+        return response()->json(['balance' => $balance]);
     }
 
-    // POST /api/wallet/{id}/debit
+    // [من ضمن عمليات: المحفظة الإلكترونية] | اسم الدالة: walletDebit | الرابط: POST /api/wallet/{id}/debit
+    // الوظيفة: الخصم من رصيد محفظة العميل بعد التحقق من هويته ومن كفاية الرصيد.
     public function walletDebit(Request $request, int $id)
     {
         $this->authorizeCustomer($request, $id);
-        return response()->json(['message' => 'يتم خصم المحفظة تلقائياً عند إنشاء الطلب'], 422);
+        $request->validate(['amount' => 'required|numeric|min:0.01', 'note' => 'nullable|string']);
+
+        $customer = Customer::find($id);
+        if (!$customer) {
+            return response()->json(['message' => 'العميل غير موجود'], 404);
+        }
+
+        if ($customer->wallet_balance < $request->amount) {
+            return response()->json(['message' => 'الرصيد غير كافٍ'], 422);
+        }
+
+        $customer->decrement('wallet_balance', $request->amount);
+
+        return response()->json(['balance' => $customer->fresh()->wallet_balance]);
     }
 
-    // POST /api/fcm-token
+    // ── 3. إشعارات الجوال (Push Notifications - FCM) ───────────────────────────
+
+    // [من ضمن عمليات: إشعارات الجوال (FCM)] | اسم الدالة: saveFcmToken | الرابط: POST /api/fcm-token
+    // الوظيفة: حفظ أو تحديث رمز إشعارات Firebase لجهاز العميل وربطه برقم جواله بعد التحقق من ملكية الرقم.
     public function saveFcmToken(Request $request)
     {
         $request->validate([
-            'phone'     => 'required|string|max:30',
-            'fcm_token' => 'nullable|string|max:500',
-            'token'     => 'nullable|string|max:500',
+            'phone' => 'required|string',
+            'fcm_token' => 'required|string',
         ]);
 
-        $fcmToken = $request->input('fcm_token') ?: $request->input('token');
-        if (!$fcmToken) {
-            return response()->json(['message' => 'fcm_token required'], 422);
-        }
-
-        $phone = Customer::normalizePhone($request->phone);
+        $this->authorizeCustomerPhone($request, $request->phone);
 
         DB::table('customer_fcm_tokens')->updateOrInsert(
-            ['phone' => $phone],
-            [
-                'fcm_token'  => $fcmToken,
-                'updated_at' => now(),
-                'created_at' => now(),
-            ]
+            ['phone' => $request->phone],
+            ['fcm_token' => $request->fcm_token, 'updated_at' => now(), 'created_at' => now()],
         );
 
         return response()->json(['ok' => true]);
     }
 
-    // POST /api/orders (native COD / Wallet checkout for legacy app route)
-    public function createOrder(Request $request)
-    {
-        $lineItems = $request->input('line_items', []);
-        if (empty($lineItems) || !is_array($lineItems)) {
-            return response()->json(['message' => 'السلة فارغة'], 422);
-        }
+    // ── 4. العرض الترحيبي والكوبونات (Welcome Offer) ────────────────────────────
 
-        $productIds = collect($lineItems)->pluck('product_id')->map(fn ($id) => (int) $id)->unique()->values()->all();
-        $products = Product::whereIn('id', $productIds)->where('status', 'publish')->get()->keyBy('id');
-
-        $subtotal = 0.0;
-        $items = [];
-        foreach ($lineItems as $li) {
-            $pid = (int) ($li['product_id'] ?? 0);
-            $qty = max(1, (int) ($li['quantity'] ?? 1));
-            $product = $products->get($pid);
-            if (!$product || $product->stock_status === 'outofstock') {
-                return response()->json(['message' => 'أحد المنتجات غير متوفر حالياً'], 422);
-            }
-            $price = (float) $product->price;
-            $subtotal += $price * $qty;
-            $items[] = [
-                'id'         => $product->id,
-                'name'       => $product->name,
-                'sku'        => $product->sku,
-                'image'      => $product->primary_image_url,
-                'quantity'   => $qty,
-                'price'      => $price,
-                'bundle_qty' => $product->bundle_qty,
-            ];
-        }
-
-        $settings = AppSetting::current();
-        $deliveryFee = (float) ($request->input('shipping_lines.0.total', $settings->delivery_fee));
-        $discount = 0.0;
-        $couponCode = $request->input('coupon_lines.0.code');
-        $appliedCoupon = null;
-
-        if ($couponCode) {
-            $eval = Coupon::evaluate((string) $couponCode, $subtotal, $productIds);
-            if ($eval['valid']) {
-                $discount = (float) $eval['data']['discount_amount'];
-                if (!empty($eval['data']['free_shipping'])) {
-                    $deliveryFee = 0.0;
-                }
-                $appliedCoupon = $eval['coupon'] ?? null;
-            }
-        }
-
-        $paymentMethod = $request->input('payment_method', 'cod');
-        $codFee = ($paymentMethod === 'cod' && $settings->cod_fee_enabled) ? (float) $settings->cod_fee_amount : 0.0;
-
-        $customerId = $this->verifiedCustomerId($request, $request->input('customer_id'));
-        $walletAmount = 0.0;
-        $storeService = app(WooCommerceService::class);
-        if ($customerId && $request->filled('wallet_amount')) {
-            $realBal = $storeService->getRealWalletBalance($customerId);
-            $walletAmount = max(0.0, min((float) $request->wallet_amount, $realBal, $subtotal + $deliveryFee + $codFee - $discount));
-        }
-
-        $total = max(0.0, round($subtotal + $deliveryFee + $codFee - $discount - $walletAmount, 2));
-        $taxAmount = round($subtotal * 15 / 115, 2);
-
-        $order = DB::transaction(function () use (
-            $request,
-            $subtotal,
-            $deliveryFee,
-            $discount,
-            $walletAmount,
-            $codFee,
-            $customerId,
-            $total,
-            $taxAmount,
-            $paymentMethod,
-            $items,
-            $appliedCoupon,
-            $storeService
-        ) {
-            if ($walletAmount > 0 && $customerId) {
-                if (!$storeService->debitWalletServerSide($customerId, $walletAmount)) {
-                    abort(response()->json(['message' => 'تعذر الخصم من المحفظة'], 422));
-                }
-            }
-            if ($appliedCoupon) {
-                $appliedCoupon->increment('usage_count');
-            }
-
-            return Order::create([
-                'idempotency_key' => $request->input('idempotency_key'),
-                'customer_name'   => (string) $request->input('billing.first_name', 'عميل'),
-                'customer_phone'  => (string) $request->input('billing.phone', ''),
-                'customer_email'  => $request->input('billing.email'),
-                'address'         => (string) $request->input('billing.address_1', ''),
-                'city'            => (string) $request->input('billing.city', ''),
-                'subtotal'        => $subtotal,
-                'delivery_fee'    => $deliveryFee,
-                'discount'        => $discount,
-                'wallet_amount'   => $walletAmount,
-                'cod_fee'         => $codFee,
-                'woo_customer_id' => $customerId,
-                'total'           => $total,
-                'tax_amount'      => $taxAmount,
-                'status'          => $paymentMethod === 'cod' ? 'cod' : ($total <= 0 ? 'paid' : 'pending'),
-                'delivery_status' => 'pending',
-                'payment_method'  => $paymentMethod,
-                'source'          => 'app',
-                'notes'           => $request->input('customer_note'),
-                'items'           => $items,
-            ]);
-        });
-
-        return response()->json([
-            'id'         => $order->id,
-            'number'     => (string) $order->id,
-            'status'     => $order->status === 'cod' || $order->status === 'paid' ? 'processing' : 'pending',
-            'total'      => (string) $order->total,
-            'line_items' => $items,
-        ], 201);
-    }
-
-    // GET /api/orders?customer=xxx
-    public function getOrders(Request $request)
-    {
-        $customerId = $request->query('customer');
-        if ($customerId) {
-            $this->authorizeCustomerLenient($request, (int) $customerId);
-        }
-
-        $query = Order::query()->orderByDesc('id');
-        if ($customerId) {
-            $customer = Customer::find((int) $customerId);
-            $query->where(function ($q) use ($customerId, $customer) {
-                $q->where('woo_customer_id', (int) $customerId);
-                if ($customer && $customer->phone) {
-                    $q->orWhere('customer_phone', $customer->phone);
-                }
-            });
-        }
-
-        $orders = $query->limit(50)->get()->map(fn (Order $o) => [
-            'id'              => $o->id,
-            'number'          => (string) $o->id,
-            'order_number'    => $o->id,
-            'status'          => $o->status,
-            'delivery_status' => $o->delivery_status,
-            'total'           => (string) $o->total,
-            'date_created'    => $o->created_at?->toIso8601String(),
-            'created_at'      => $o->created_at?->toIso8601String(),
-            'payment_method'  => $o->payment_method,
-            'items'           => $o->items ?? [],
-            'line_items'      => $o->items ?? [],
-        ])->values();
-
-        return response()->json($orders);
-    }
-
-    // GET /api/coupons?code=xxx
-    public function validateCoupon(Request $request)
-    {
-        $code = (string) $request->query('code', '');
-        if ($code === '') {
-            return response()->json(['message' => 'code required'], 422);
-        }
-
-        $subtotal = (float) $request->query('subtotal', 0);
-        $woo = app(WooCommerceService::class);
-        $coupon = $woo->validateCoupon($code, $subtotal);
-
-        return response()->json($coupon ? [$coupon] : [], 200);
-    }
-
-    // GET /api/welcome-offer
+    // [من ضمن عمليات: العرض الترحيبي والكوبونات] | اسم الدالة: welcomeOffer | الرابط: GET /api/welcome-offer
+    // الوظيفة: جلب حالة وتفاصيل العرض الترحيبي للعملاء الجدد (نسبة/قيمة الخصم، الحد الأدنى، مدة الصلاحية، أو بيانات الهدية).
     public function welcomeOffer()
     {
         $s = AppSetting::current();
         if (!$s->welcome_offer_active) {
             return response()->json(['active' => false]);
         }
+
         return response()->json([
-            'active'            => true,
-            'type'              => $s->welcome_offer_type,
-            'discount_percent'  => $s->welcome_offer_discount_percent,
-            'discount_amount'   => $s->welcome_offer_discount_amount,
-            'min_order'         => $s->welcome_offer_discount_min_order,
-            'expiry_days'       => $s->welcome_offer_expiry_days,
-            'gift_product_id'   => $s->welcome_offer_gift_product_id,
+            'active' => true,
+            'type' => $s->welcome_offer_type,
+            'discount_percent' => $s->welcome_offer_discount_percent,
+            'discount_amount' => $s->welcome_offer_discount_amount,
+            'min_order' => $s->welcome_offer_discount_min_order,
+            'expiry_days' => $s->welcome_offer_expiry_days,
+            'gift_product_id' => $s->welcome_offer_gift_product_id,
             'gift_product_name' => $s->welcome_offer_gift_product_name,
-            'gift_image'        => $s->welcome_offer_gift_image,
+            'gift_image' => $s->welcome_offer_gift_image,
         ]);
     }
 
-    // POST /api/welcome-offer/generate-coupon
+    // [من ضمن عمليات: العرض الترحيبي والكوبونات] | اسم الدالة: generateWelcomeCoupon | الرابط: POST /api/welcome-offer/generate-coupon
+    // الوظيفة: توليد كوبون خصم ترحيبي محلي فريد (WELCOME-...) صالح للاستخدام مرة واحدة فقط لكل رقم جوال.
     public function generateWelcomeCoupon(Request $request)
     {
+        $request->validate(['phone' => 'nullable|string|max:20']);
+
         $s = AppSetting::current();
-        if (!$s->welcome_offer_active || !in_array($s->welcome_offer_type, ['discount', 'fixed_discount'], true)) {
+        if (!$s->welcome_offer_active || !in_array($s->welcome_offer_type, ['discount', 'fixed_discount'])) {
             return response()->json(['message' => 'offer not active'], 422);
         }
 
-        $request->validate(['phone' => 'required|string|max:20']);
-        $digits = Customer::normalizePhone($request->phone);
+        $phone = $request->phone;
 
-        if ($existing = WelcomeOfferClaim::where('phone', $digits)->first()) {
-            return response()->json([
-                'message' => 'تم استخدام عرض الترحيب مسبقاً لهذا الرقم',
-                'code'    => $existing->coupon_code,
-            ], 409);
+        if ($phone && WelcomeOfferClaim::where('phone', $phone)->exists()) {
+            return response()->json(['message' => 'سبق أن استخدمت العرض الترحيبي'], 422);
         }
 
         $isFixed = $s->welcome_offer_type === 'fixed_discount';
         $code = 'WELCOME-' . strtoupper(Str::random(8));
-        $expiresAt = now()->addDays((int) ($s->welcome_offer_expiry_days ?: 3));
-        $amount = (float) ($isFixed ? $s->welcome_offer_discount_amount : $s->welcome_offer_discount_percent);
+        $expiry = now()->addDays($s->welcome_offer_expiry_days);
 
-        try {
-            DB::transaction(function () use ($digits, $code, $isFixed, $amount, $s, $expiresAt) {
-                WelcomeOfferClaim::create(['phone' => $digits, 'coupon_code' => $code]);
+        Coupon::create([
+            'code' => $code,
+            'description' => 'كوبون العرض الترحيبي',
+            'type' => $isFixed ? 'fixed' : 'percent',
+            'amount' => $isFixed ? $s->welcome_offer_discount_amount : $s->welcome_offer_discount_percent,
+            'min_order_value' => $s->welcome_offer_discount_min_order > 0 ? $s->welcome_offer_discount_min_order : null,
+            'usage_limit' => 1,
+            'usage_limit_per_customer' => 1,
+            'expires_at' => $expiry,
+            'is_active' => true,
+        ]);
 
-                Coupon::create([
-                    'code'           => $code,
-                    'description'    => 'كوبون عرض الترحيب لرقم ' . $digits,
-                    'type'           => $isFixed ? 'fixed' : 'percent',
-                    'amount'         => $amount,
-                    'minimum_amount' => (float) $s->welcome_offer_discount_min_order,
-                    'usage_limit'    => 1,
-                    'expires_at'     => $expiresAt,
-                    'is_active'      => true,
-                ]);
-            });
-        } catch (\Illuminate\Database\QueryException $e) {
-            $existing = WelcomeOfferClaim::where('phone', $digits)->first();
-            return response()->json([
-                'message' => 'تم استخدام عرض الترحيب مسبقاً لهذا الرقم',
-                'code'    => $existing->coupon_code ?? null,
-            ], 409);
+        if ($phone) {
+            try {
+                WelcomeOfferClaim::create(['phone' => $phone, 'coupon_code' => $code]);
+            } catch (QueryException $e) {
+                return response()->json(['message' => 'سبق أن استخدمت العرض الترحيبي'], 422);
+            }
         }
 
         return response()->json([
-            'code'          => $code,
-            'discount_type' => $isFixed ? 'fixed_cart' : 'percent',
-            'amount'        => $amount,
-            'expires_at'    => $expiresAt->format('Y-m-d'),
-            'min_order'     => $s->welcome_offer_discount_min_order,
+            'code' => $code,
+            'type' => $isFixed ? 'fixed_discount' : 'discount',
+            'percent' => $s->welcome_offer_discount_percent,
+            'amount' => $s->welcome_offer_discount_amount,
+            'expires_at' => $expiry->format('Y-m-d'),
+            'min_order' => $s->welcome_offer_discount_min_order,
         ]);
+    }
+
+    // ── 5. الطلبات القديمة في WooCommerce (Legacy Orders) ──────────────────────
+
+    // [من ضمن عمليات: الطلبات القديمة في WooCommerce] | اسم الدالة: woo | النوع: دالة مساعدة داخلية (private)
+    // الوظيفة: تجهيز عميل HTTP متصل بواجهة WooCommerce API بصيغة JSON لخدمة الطلبات القديمة فقط.
+    private function woo(): PendingRequest
+    {
+        return Http::withBasicAuth(
+            config('services.woocommerce.key'),
+            config('services.woocommerce.secret')
+        )->baseUrl(rtrim(config('services.woocommerce.url'), '/') . '/wp-json/wc/v3/')
+            ->asJson();
+    }
+
+    // [من ضمن عمليات: الطلبات القديمة في WooCommerce] | اسم الدالة: getOrder | الرابط: GET /api/orders/{id}
+    // الوظيفة: جلب تفاصيل طلب قديم مسجل في WooCommerce بعد التحقق من ملكيته محلياً وتحديث حالته من لوحة التحكم.
+    public function getOrder(Request $request, $id)
+    {
+        $local = Order::where('woo_order_id', (string) $id)->first();
+        if (!$local) {
+            return response()->json(['message' => 'الطلب غير موجود'], 404);
+        }
+        $this->authorizeCustomerPhone($request, $local->customer_phone);
+
+        $res = $this->woo()->get("orders/$id");
+        $data = $res->json();
+
+        if ($local->delivery_status) {
+            $data['status'] = $local->delivery_status;
+        }
+
+        return response()->json($data, $res->status());
+    }
+
+    // [من ضمن عمليات: الطلبات القديمة في WooCommerce] | اسم الدالة: updateOrderItems | الرابط: PUT /api/orders/{id}/items
+    // الوظيفة: تعديل كميات المنتجات في طلب قديم على WooCommerce (جعل الكمية 0 يحذف المنتج) بعد التحقق من ملكية الطلب.
+    public function updateOrderItems($id, Request $request)
+    {
+        $local = Order::where('woo_order_id', (string) $id)->first();
+        if (!$local) {
+            return response()->json(['message' => 'الطلب غير موجود'], 404);
+        }
+        $this->authorizeCustomerPhone($request, $local->customer_phone);
+
+        $res = $this->woo()->put("orders/$id", [
+            'line_items' => $request->input('line_items', []),
+        ]);
+
+        return response()->json($res->json(), $res->status());
+    }
+
+    // [من ضمن عمليات: الطلبات القديمة في WooCommerce] | اسم الدالة: cancelOrder | الرابط: DELETE /api/orders/{id}
+    // الوظيفة: إلغاء طلب قديم على WooCommerce وتحويل حالته إلى cancelled بعد التحقق من ملكية الطلب.
+    public function cancelOrder(Request $request, $id)
+    {
+        $local = Order::where('woo_order_id', (string) $id)->first();
+        if (!$local) {
+            return response()->json(['message' => 'الطلب غير موجود'], 404);
+        }
+        $this->authorizeCustomerPhone($request, $local->customer_phone);
+
+        $res = $this->woo()->put("orders/$id", ['status' => 'cancelled']);
+
+        return response()->json($res->json(), $res->status());
     }
 }

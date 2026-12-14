@@ -38,7 +38,7 @@ export default async function CategoryGrid({ items }: { items: DeptItem[] }) {
 
           <Link
             href="/browse"
-            prefetch={true}
+            prefetch={false}
             className="shrink-0 rounded-full border border-brand-200 bg-white px-3.5 py-1.5 text-xs font-bold text-brand-700 shadow-2xs transition hover:border-brand-600 hover:bg-brand-600 hover:text-white sm:text-sm"
           >
             {t("seeAll")}

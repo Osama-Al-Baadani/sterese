@@ -3,7 +3,7 @@
 namespace App\Filament\Resources\CouponResource\Pages;
 
 use App\Filament\Resources\CouponResource;
-use Filament\Actions\CreateAction;
+use Filament\Actions;
 use Filament\Resources\Pages\ListRecords;
 
 class ListCoupons extends ListRecords
@@ -12,8 +12,6 @@ class ListCoupons extends ListRecords
 
     protected function getHeaderActions(): array
     {
-        return [
-            CreateAction::make()->label('+ إضافة كود خصم'),
-        ];
+        return [Actions\CreateAction::make()->label('إضافة كوبون')];
     }
 }

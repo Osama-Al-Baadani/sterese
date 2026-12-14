@@ -8,6 +8,7 @@ class OfferPage extends Model
 {
     protected $fillable = [
         'label',
+        'local_tag_id',
         'tag_id',
         'icon',
         'sort_order',
@@ -19,4 +20,9 @@ class OfferPage extends Model
         'tag_id'     => 'integer',
         'sort_order' => 'integer',
     ];
+
+    public function localTag()
+    {
+        return $this->belongsTo(Tag::class, 'local_tag_id');
+    }
 }

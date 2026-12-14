@@ -22,11 +22,12 @@ class FaqResource extends Resource
 {
     protected static ?string $model = Faq::class;
 
-    protected static string|\BackedEnum|null $navigationIcon = 'heroicon-o-question-mark-circle';
+    protected static string|\BackedEnum|null $navigationIcon  = 'heroicon-o-question-mark-circle';
+    protected static \UnitEnum|string|null $navigationGroup = 'الإعدادات';
     protected static ?string $navigationLabel  = 'الأسئلة الشائعة';
     protected static ?string $modelLabel       = 'سؤال';
     protected static ?string $pluralModelLabel = 'الأسئلة الشائعة';
-    protected static ?int    $navigationSort   = 5;
+    protected static ?int    $navigationSort   = 4;
 
     public static function form(Schema $form): Schema
     {
@@ -43,6 +44,17 @@ class FaqResource extends Resource
                     ->required()
                     ->rows(4)
                     ->helperText('يمكن استخدام \n للأسطر الجديدة')
+                    ->columnSpanFull(),
+
+                Textarea::make('question_en')
+                    ->label('Question (English — optional)')
+                    ->helperText('تظهر للعميل عند اختيار اللغة الإنجليزية بالموقع/التطبيق — تُركت بدون ترجمة تظهر بالعربي كحل بديل.')
+                    ->rows(2)
+                    ->columnSpanFull(),
+
+                Textarea::make('answer_en')
+                    ->label('Answer (English — optional)')
+                    ->rows(4)
                     ->columnSpanFull(),
 
                 TextInput::make('sort_order')

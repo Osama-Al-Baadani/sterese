@@ -19,30 +19,73 @@ class FcmService
     /**
      * Send notification to a single device token.
      */
-    public function sendToDevice(string $deviceToken, string $title, string $body, array $data = []): bool
+    public function sendToDevice(string $deviceToken, string $title, string $body, array $data = [], ?string $imageUrl = null): bool
+    {
+        $token = $this->getAccessToken();
+        if (!$token) {
+            Log::warning('FCM: could not get access token');
+            return false;
+        }
+        return $this->sendWithToken($token, $deviceToken, $title, $body, $data, $imageUrl);
+    }
+
+    /**
+     * Send the same notification to many device tokens — exchanges the
+     * OAuth access token once and reuses it for every send, instead of
+     * sendToDevice's one-exchange-per-call (fine for a single wallet/order
+     * notification, far too slow and wasteful for a broadcast to a whole
+     * customer base). Returns [sent count, failed count]; a single bad
+     * token (uninstalled app, stale token) never aborts the rest.
+     */
+    public function sendToDevices(array $deviceTokens, string $title, string $body, array $data = [], ?string $imageUrl = null): array
+    {
+        $accessToken = $this->getAccessToken();
+        if (!$accessToken) {
+            Log::warning('FCM: could not get access token');
+            return [0, count($deviceTokens)];
+        }
+
+        $sent = 0;
+        $failed = 0;
+        foreach ($deviceTokens as $deviceToken) {
+            if ($this->sendWithToken($accessToken, $deviceToken, $title, $body, $data, $imageUrl)) {
+                $sent++;
+            } else {
+                $failed++;
+            }
+        }
+        return [$sent, $failed];
+    }
+
+    private function sendWithToken(string $accessToken, string $deviceToken, string $title, string $body, array $data = [], ?string $imageUrl = null): bool
     {
         try {
-            $token = $this->getAccessToken();
-            if (!$token) {
-                Log::warning('FCM: could not get access token');
-                return false;
+            $notification = ['title' => $title, 'body' => $body];
+            // Shows automatically in Android's system tray (notification
+            // message, app backgrounded/killed) and gets passed through to
+            // flutter_local_notifications for the foreground BigPicture
+            // display. No equivalent on iOS without a Notification Service
+            // Extension (native, not something built from this session) —
+            // iOS still gets the title/body, just no image.
+            if ($imageUrl) {
+                $notification['image'] = $imageUrl;
             }
 
             $payload = [
                 'message' => [
                     'token'        => $deviceToken,
-                    'notification' => ['title' => $title, 'body' => $body],
+                    'notification' => $notification,
                     'data'         => array_map('strval', $data),
                     'android'      => ['priority' => 'high'],
                     'apns'         => ['headers' => ['apns-priority' => '10']],
                 ],
             ];
 
-            $res = Http::withToken($token)
+            $res = Http::withToken($accessToken)
                 ->post("https://fcm.googleapis.com/v1/projects/{$this->projectId}/messages:send", $payload);
 
             if ($res->failed()) {
-                Log::warning('FCM sendToDevice failed', ['body' => $res->body()]);
+                Log::warning('FCM send failed', ['body' => $res->body()]);
                 return false;
             }
 

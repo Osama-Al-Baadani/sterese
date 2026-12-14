@@ -57,33 +57,11 @@ return [
             'collation' => env('DB_COLLATION', 'utf8mb4_unicode_ci'),
             'prefix' => '',
             'prefix_indexes' => true,
-            'strict' => false,
-            'engine' => null,
-            'options' => extension_loaded('pdo_mysql') ? array_filter([
-                \PDO::ATTR_PERSISTENT => env('DB_PERSISTENT', true),
-                (defined('Pdo\\Mysql::ATTR_SSL_CA') ? constant('Pdo\\Mysql::ATTR_SSL_CA') : \PDO::MYSQL_ATTR_SSL_CA) => env('MYSQL_ATTR_SSL_CA'),
-            ], fn ($v) => $v !== null && $v !== '') : [],
-        ],
-
-        // The WooCommerce/WordPress MySQL database — a completely separate
-        // physical database from this app's own (SQLite). Used only for
-        // narrow maintenance tasks (e.g. Action Scheduler log cleanup) that
-        // can't go through WooCommerce's REST API. Never used for anything
-        // order/customer/product-related — that's always the REST API.
-        'woocommerce' => [
-            'driver' => 'mysql',
-            'host' => env('WC_DB_HOST', '127.0.0.1'),
-            'port' => env('WC_DB_PORT', '3306'),
-            'database' => env('WC_DB_DATABASE'),
-            'username' => env('WC_DB_USERNAME'),
-            'password' => env('WC_DB_PASSWORD'),
-            'unix_socket' => env('DB_SOCKET', ''),
-            'charset' => env('DB_CHARSET', 'utf8mb4'),
-            'collation' => env('DB_COLLATION', 'utf8mb4_unicode_ci'),
-            'prefix' => env('WC_DB_PREFIX', 'wpup_'),
-            'prefix_indexes' => true,
             'strict' => true,
             'engine' => null,
+            'options' => extension_loaded('pdo_mysql') ? array_filter([
+                Mysql::ATTR_SSL_CA => env('MYSQL_ATTR_SSL_CA'),
+            ]) : [],
         ],
 
         'mariadb' => [
@@ -99,12 +77,11 @@ return [
             'collation' => env('DB_COLLATION', 'utf8mb4_unicode_ci'),
             'prefix' => '',
             'prefix_indexes' => true,
-            'strict' => false,
+            'strict' => true,
             'engine' => null,
             'options' => extension_loaded('pdo_mysql') ? array_filter([
-                \PDO::ATTR_PERSISTENT => env('DB_PERSISTENT', true),
-                (defined('Pdo\\Mysql::ATTR_SSL_CA') ? constant('Pdo\\Mysql::ATTR_SSL_CA') : \PDO::MYSQL_ATTR_SSL_CA) => env('MYSQL_ATTR_SSL_CA'),
-            ], fn ($v) => $v !== null && $v !== '') : [],
+                Mysql::ATTR_SSL_CA => env('MYSQL_ATTR_SSL_CA'),
+            ]) : [],
         ],
 
         'pgsql' => [

@@ -22,7 +22,7 @@ import PromoBanner from "@/components/PromoBanner";
 import PromoCards from "@/components/PromoCards";
 import RecentlyViewedSection from "@/components/RecentlyViewedSection";
 
-export const revalidate = 180;
+export const revalidate = 300;
 
 export async function generateMetadata({
   params,

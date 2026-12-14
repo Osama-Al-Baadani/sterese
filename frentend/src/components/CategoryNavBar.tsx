@@ -27,14 +27,14 @@ export default function CategoryNavBar({ categories, locale }: { categories: Cat
       <div className="mx-auto flex max-w-7xl items-center gap-1.5 overflow-x-auto px-4 py-2 text-sm font-semibold text-navy-700 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:px-6 lg:px-8">
         <Link
           href="/"
-          prefetch={true}
+          prefetch={false}
           className="whitespace-nowrap rounded-full px-3 py-1.5 transition hover:bg-brand-50 hover:text-brand-700"
         >
           {t("home")}
         </Link>
         <Link
           href="/browse"
-          prefetch={true}
+          prefetch={false}
           className="whitespace-nowrap rounded-full px-3 py-1.5 transition hover:bg-brand-50 hover:text-brand-700"
         >
           {t("allDepartments")}
@@ -46,7 +46,7 @@ export default function CategoryNavBar({ categories, locale }: { categories: Cat
             <div key={root.id} className="shrink-0" onMouseEnter={() => setOpenId(root.id)}>
               <Link
                 href={`/browse?category=${root.id}`}
-                prefetch={true}
+                prefetch={false}
                 className={`flex items-center gap-1 whitespace-nowrap rounded-full px-3 py-1.5 transition hover:bg-brand-50 hover:text-brand-700 ${
                   openId === root.id ? "bg-brand-50 text-brand-700" : ""
                 }`}
@@ -73,7 +73,7 @@ export default function CategoryNavBar({ categories, locale }: { categories: Cat
                 <div key={kid.id}>
                   <Link
                     href={`/browse?category=${kid.id}`}
-                    prefetch={true}
+                    prefetch={false}
                     className="mb-2 flex items-center gap-1.5 font-extrabold text-navy-900 transition hover:text-brand-600"
                   >
                     <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-gold-500" aria-hidden />
@@ -82,7 +82,7 @@ export default function CategoryNavBar({ categories, locale }: { categories: Cat
                   <ul className="space-y-1.5 text-sm text-navy-500">
                     {grandkids.map((gk) => (
                       <li key={gk.id}>
-                        <Link href={`/browse?category=${gk.id}`} prefetch={true} className="transition hover:text-brand-600">
+                        <Link href={`/browse?category=${gk.id}`} prefetch={false} className="transition hover:text-brand-600">
                           {localizedName(gk, locale)}
                         </Link>
                       </li>

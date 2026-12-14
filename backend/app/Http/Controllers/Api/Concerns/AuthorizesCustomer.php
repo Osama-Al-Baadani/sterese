@@ -10,7 +10,7 @@ use Illuminate\Http\Request;
  * whatever customer_id or phone the caller put in the URL/body, with
  * nothing to verify they actually own it — any id could be substituted
  * to read or mutate another customer's data. These helpers resolve the
- * bearer token issued at login/registration and require it to match.
+ * bearer token issued at OTP verification and require it to match.
  */
 trait AuthorizesCustomer
 {
@@ -37,50 +37,50 @@ trait AuthorizesCustomer
         }
         $row->update(['last_used_at' => now()]);
 
-        $normalize = fn ($p) => preg_replace('/\D/', '', (string) $p);
-        $normalizedPhone = $normalize($phone);
-        if ($normalizedPhone === '' || $normalize($row->phone) !== $normalizedPhone) {
+        $normalizedPhone = static::normalizePhoneForAuth($phone);
+        if ($normalizedPhone === '' || static::normalizePhoneForAuth($row->phone) !== $normalizedPhone) {
             abort(response()->json(['message' => 'غير مصرح لك بهذا الإجراء'], 403));
         }
     }
 
     /**
-     * Lenient version for endpoints where blocking outright would break app
-     * versions older than the auth-token rollout (they can never send one).
-     * A present-and-matching token still passes; a present-and-mismatched
-     * token is still blocked (that's a real problem, not a legacy client).
-     * Only a completely absent token falls back to trusting the claimed id —
-     * exactly the old behavior, kept only for clients with no way to prove
-     * otherwise. No money moves through these endpoints, so the residual
-     * risk is data exposure/tampering, not theft.
+     * Read/cancel access to one order: either the order's own access_key
+     * (handed only to whoever created it — sent as the X-Order-Key header
+     * or ?key=), or the bearer token of the customer whose phone is on
+     * the order. There used to be a "lenient" mode here that let any
+     * request with no token at all straight through, for app builds older
+     * than the token rollout — but no released build ever talked to this
+     * backend, and it left every order/customer readable by anyone who
+     * incremented an id in the URL. That fallback is gone.
      */
-    protected function authorizeCustomerLenient(Request $request, int $claimedCustomerId): void
+    protected function authorizeOrderAccess(Request $request, \App\Models\Order $order): void
     {
-        $token = $request->bearerToken();
-        if (!$token) return;
-
-        $resolvedId = CustomerAuthToken::resolve($token);
-        if ($resolvedId !== null && $resolvedId !== $claimedCustomerId) {
-            abort(response()->json(['message' => 'غير مصرح لك بهذا الإجراء'], 403));
+        $key = (string) ($request->header('X-Order-Key') ?? $request->query('key', ''));
+        if ($key !== '' && $order->access_key && hash_equals($order->access_key, $key)) {
+            return;
         }
+        $this->authorizeCustomerPhone($request, $order->customer_phone);
     }
 
-    /** Phone-keyed counterpart of authorizeCustomerLenient, for the addresses table. */
-    protected function authorizeCustomerPhoneLenient(Request $request, ?string $claimedPhone): void
+    /**
+     * Digits only, without the country/trunk prefix — "0551234567",
+     * "+966551234567" and "966 55 123 4567" are the same customer. Now that
+     * a mismatch is a hard 403 instead of a lenient pass, a formatting
+     * difference between the order/address row and the OTP phone must not
+     * read as "someone else's number".
+     */
+    protected static function normalizePhoneForAuth(?string $phone): string
+    {
+        $digits = preg_replace('/\D/', '', (string) $phone);
+        return preg_replace('/^(00966|966|0)/', '', $digits);
+    }
+
+    /** Phone of the customer the bearer token belongs to, or null — never aborts. */
+    protected function verifiedPhone(Request $request): ?string
     {
         $token = $request->bearerToken();
-        if (!$token) return;
-
-        $row = CustomerAuthToken::where('token', $token)->first();
-        if (!$row) {
-            abort(response()->json(['message' => 'يجب تسجيل الدخول'], 401));
-        }
-        $row->update(['last_used_at' => now()]);
-
-        $normalize = fn ($p) => preg_replace('/\D/', '', (string) $p);
-        if ($normalize($row->phone) !== $normalize($claimedPhone)) {
-            abort(response()->json(['message' => 'غير مصرح لك بهذا الإجراء'], 403));
-        }
+        if (!$token) return null;
+        return CustomerAuthToken::where('token', $token)->value('phone');
     }
 
     /**

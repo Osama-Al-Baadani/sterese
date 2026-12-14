@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Str;
 
 class Coupon extends Model
 {
@@ -11,103 +12,150 @@ class Coupon extends Model
         'description',
         'type',
         'amount',
-        'free_shipping',
-        'minimum_amount',
-        'maximum_amount',
-        'product_ids',
+        'min_order_value',
+        'max_order_value',
         'usage_limit',
-        'usage_count',
+        'usage_limit_per_customer',
+        'times_used',
+        'free_shipping',
+        'exclude_sale_items',
         'expires_at',
         'is_active',
     ];
 
     protected $casts = [
-        'amount'         => 'decimal:2',
-        'free_shipping'  => 'boolean',
-        'minimum_amount' => 'decimal:2',
-        'maximum_amount' => 'decimal:2',
-        'product_ids'    => 'array',
-        'usage_limit'    => 'integer',
-        'usage_count'    => 'integer',
-        'expires_at'     => 'datetime',
-        'is_active'      => 'boolean',
+        'amount' => 'float',
+        'min_order_value' => 'float',
+        'max_order_value' => 'float',
+        'usage_limit' => 'integer',
+        'usage_limit_per_customer' => 'integer',
+        'times_used' => 'integer',
+        'free_shipping' => 'boolean',
+        'exclude_sale_items' => 'boolean',
+        'expires_at' => 'date',
+        'is_active' => 'boolean',
     ];
 
     protected static function booted(): void
     {
-        static::saving(function (self $coupon) {
-            $coupon->code = strtoupper(trim($coupon->code));
+        static::saving(function (Coupon $coupon) {
+            if ($coupon->code) {
+                $coupon->code = Str::upper(Str::trim($coupon->code));
+            }
         });
     }
 
-    /**
-     * Validates coupon usability against cart subtotal & optional product IDs.
-     *
-     * @param  int[]  $cartProductIds
-     * @return array{valid: bool, message?: string, data?: array<string, mixed>}
-     */
-    public static function evaluate(string $rawCode, float $subtotal = 0.0, array $cartProductIds = []): array
+    public function categories()
     {
-        $code = strtoupper(trim($rawCode));
-        if ($code === '') {
-            return ['valid' => false, 'message' => 'يرجى إدخال كود الخصم'];
+        return $this->belongsToMany(Category::class, 'coupon_category');
+    }
+
+    public function products()
+    {
+        return $this->belongsToMany(Product::class, 'coupon_product');
+    }
+
+    public function isExpired(): bool
+    {
+        return $this->expires_at !== null && $this->expires_at->isPast();
+    }
+
+    public function hasReachedUsageLimit(): bool
+    {
+        return $this->usage_limit !== null && $this->times_used >= $this->usage_limit;
+    }
+
+    /**
+     * Single source of truth for "is this code usable on this cart, and for
+     * how much" — used both by the /v2/coupons/validate live preview and by
+     * OrderController::create() to compute the actual charge server-side.
+     * Never trust a discount/total the client sends; always re-derive it
+     * from here against a server-computed subtotal.
+     *
+     * `$subtotal` still gates min/max order value against the *whole* cart —
+     * that's correctly about total spend. The discount itself is computed
+     * against `$items` instead, so a coupon restricted to specific
+     * products/categories only discounts those lines, not the full cart,
+     * and `exclude_sale_items` actually excludes already-discounted lines.
+     *
+     * @param  array<array{id:int, price:float, quantity:int, is_on_sale?:bool}>  $items
+     * @return array{coupon: ?self, discount_amount: float, error: ?string}
+     */
+    public static function resolveForOrder(string $code, float $subtotal, array $items = []): array
+    {
+        $code = Str::upper(Str::trim($code));
+        $coupon = static::where('code', $code)->first();
+
+        if (! $coupon || ! $coupon->is_active) {
+            return ['coupon' => null, 'discount_amount' => 0, 'error' => 'كود الخصم غير صحيح'];
         }
 
-        $coupon = static::whereRaw('UPPER(code) = ?', [$code])->first();
-        if (!$coupon || !$coupon->is_active) {
-            return ['valid' => false, 'message' => 'كود الخصم غير صحيح أو غير مفعّل'];
+        if ($coupon->isExpired()) {
+            return ['coupon' => null, 'discount_amount' => 0, 'error' => 'انتهت صلاحية كود الخصم'];
         }
 
-        if ($coupon->expires_at && $coupon->expires_at->isPast()) {
-            return ['valid' => false, 'message' => 'انتهت صلاحية كود الخصم'];
+        if ($coupon->hasReachedUsageLimit()) {
+            return ['coupon' => null, 'discount_amount' => 0, 'error' => 'وصل هذا الكود للحد الأقصى من الاستخدام'];
         }
 
-        if ($coupon->usage_limit !== null && $coupon->usage_limit > 0 && $coupon->usage_count >= $coupon->usage_limit) {
-            return ['valid' => false, 'message' => 'تم استنفاد الحد الأقصى لاستخدام هذا الكود'];
-        }
-
-        $min = (float) $coupon->minimum_amount;
-        if ($min > 0 && $subtotal > 0 && $subtotal < $min) {
+        if ($coupon->min_order_value !== null && $subtotal < $coupon->min_order_value) {
             return [
-                'valid'   => false,
-                'message' => 'الحد الأدنى لتفعيل هذا الكود هو ' . number_format($min, 2) . ' ر.س',
+                'coupon' => null,
+                'discount_amount' => 0,
+                'error' => 'الحد الأدنى للطلب لاستخدام هذا الكود ' . number_format($coupon->min_order_value, 2) . ' ر.س',
             ];
         }
 
-        $max = (float) $coupon->maximum_amount;
-        if ($max > 0 && $subtotal > 0 && $subtotal > $max) {
+        if ($coupon->max_order_value !== null && $subtotal > $coupon->max_order_value) {
             return [
-                'valid'   => false,
-                'message' => 'قيمة السلة تتجاوز الحد الأقصى المسموح لهذا الكود (' . number_format($max, 2) . ' ر.س)',
+                'coupon' => null,
+                'discount_amount' => 0,
+                'error' => 'هذا الكود صالح للطلبات حتى ' . number_format($coupon->max_order_value, 2) . ' ر.س',
             ];
         }
 
-        $allowedProducts = array_values(array_filter(array_map('intval', $coupon->product_ids ?? [])));
-        if (!empty($allowedProducts) && !empty($cartProductIds)) {
-            $normalizedCart = array_map('intval', $cartProductIds);
-            if (empty(array_intersect($allowedProducts, $normalizedCart))) {
-                return ['valid' => false, 'message' => 'هذا الكود مخصص لمنتجات محددة غير موجودة في سلتك'];
+        $categoryIds = $coupon->categories()->pluck('categories.id')->all();
+        $restrictedProductIds = $coupon->products()->pluck('products.id')->all();
+        $hasRestriction = count($categoryIds) > 0 || count($restrictedProductIds) > 0;
+
+        // null = unrestricted (every product is eligible); otherwise the
+        // exact set of product ids this coupon is allowed to discount.
+        $eligibleProductIds = null;
+        if ($hasRestriction) {
+            $eligibleProductIds = $restrictedProductIds;
+            if (count($categoryIds) > 0) {
+                $fromCategories = Product::whereHas(
+                    'categories',
+                    fn ($q) => $q->whereIn('categories.id', $categoryIds)
+                )->pluck('id')->all();
+                $eligibleProductIds = array_unique(array_merge($eligibleProductIds, $fromCategories));
             }
         }
 
-        $type = $coupon->type === 'percent' ? 'percent' : 'fixed';
-        $amount = (float) $coupon->amount;
-        $discountAmount = $type === 'percent'
-            ? round($subtotal * ($amount / 100), 2)
-            : min($amount, max(0.0, $subtotal));
+        // The actual amount the discount is computed against — only lines
+        // that match the restriction (if any) and aren't excluded as
+        // already-on-sale. Used to be the full `$subtotal` regardless of
+        // any of this, so a coupon restricted to one product discounted the
+        // whole cart, and exclude_sale_items was never applied at all even
+        // though the column has existed since this feature was built.
+        $eligibleSubtotal = round(collect($items)->filter(function ($item) use ($eligibleProductIds, $coupon) {
+            if ($eligibleProductIds !== null && ! in_array((int) $item['id'], $eligibleProductIds, true)) {
+                return false;
+            }
+            if ($coupon->exclude_sale_items && ! empty($item['is_on_sale'])) {
+                return false;
+            }
+            return true;
+        })->sum(fn ($item) => $item['price'] * $item['quantity']), 2);
 
-        return [
-            'valid'  => true,
-            'coupon' => $coupon,
-            'data'   => [
-                'valid'           => true,
-                'code'            => $coupon->code,
-                'description'     => $coupon->description,
-                'type'            => $type,
-                'amount'          => $amount,
-                'free_shipping'   => (bool) $coupon->free_shipping,
-                'discount_amount' => $discountAmount,
-            ],
-        ];
+        if ($eligibleSubtotal <= 0) {
+            return ['coupon' => null, 'discount_amount' => 0, 'error' => 'هذا الكود لا يشمل المنتجات الموجودة في سلتك'];
+        }
+
+        $discountAmount = $coupon->type === 'percent'
+            ? round($eligibleSubtotal * ($coupon->amount / 100), 2)
+            : min($coupon->amount, $eligibleSubtotal);
+
+        return ['coupon' => $coupon, 'discount_amount' => $discountAmount, 'error' => null];
     }
 }

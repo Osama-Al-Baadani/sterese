@@ -9,6 +9,8 @@ use Illuminate\Http\JsonResponse;
 
 class AppInstallController extends Controller
 {
+    //
+    // هذا الجدول مخصص بشكل أساسي لتسجيل عمليات تثبيت التطبيق ورموز الإشعارات (Device Tokens).
     // Called once on every app launch (fire-and-forget from the client).
     // Upserts by device_id: first call creates the row (first_seen_at = now,
     // this is what "installs today/week/month" counts against); every call
@@ -16,32 +18,36 @@ class AppInstallController extends Controller
     // case they changed) — this is what "active users" counts against, and
     // is also called again once AppsFlyer's conversion data resolves, since
     // that can arrive after this endpoint's first call in the same session.
+
+    //يتحقق السيرفر من البيانات القادمة من الجوال:
+
     public function track(Request $request): JsonResponse
     {
         $data = $request->validate([
-            'device_id'    => 'required|string|max:100',
-            'platform'     => 'nullable|string|max:20',
-            'app_version'  => 'nullable|string|max:30',
+            'device_id' => 'required|string|max:100',
+            'platform' => 'nullable|string|max:20',
+            'app_version' => 'nullable|string|max:30',
             'media_source' => 'nullable|string|max:100',
-            'campaign'     => 'nullable|string|max:150',
+            'campaign' => 'nullable|string|max:150',
         ]);
 
+        //يبحث في جدول app_installs هل هذا الجهاز (device_id) مسجل عندنا من قبل أم لا؟
         $now = now();
         $existing = AppInstall::where('device_id', $data['device_id'])->first();
 
         if ($existing) {
             $existing->update(array_filter([
-                'platform'     => $data['platform']     ?? $existing->platform,
-                'app_version'  => $data['app_version']   ?? $existing->app_version,
-                'media_source' => $data['media_source']  ?? $existing->media_source,
-                'campaign'     => $data['campaign']      ?? $existing->campaign,
+                'platform' => $data['platform'] ?? $existing->platform,
+                'app_version' => $data['app_version'] ?? $existing->app_version,
+                'media_source' => $data['media_source'] ?? $existing->media_source,
+                'campaign' => $data['campaign'] ?? $existing->campaign,
                 'last_seen_at' => $now,
-            ], fn ($v) => $v !== null));
+            ], fn($v) => $v !== null));
         } else {
             AppInstall::create([
                 ...$data,
                 'first_seen_at' => $now,
-                'last_seen_at'  => $now,
+                'last_seen_at' => $now,
             ]);
         }
 

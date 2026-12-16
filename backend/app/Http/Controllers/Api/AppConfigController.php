@@ -208,4 +208,17 @@ class AppConfigController extends Controller
 
         return response()->json($config);
     }
+
+    /**
+     * GET /api/storefront-version
+     * Lightweight cached version token used by the storefront live-sync poller.
+     */
+    public function storefrontVersion()
+    {
+        $version = Cache::remember('storefront_version', 3600, fn () => (string) (int) round(microtime(true) * 1000));
+
+        return response()
+            ->json(['version' => $version])
+            ->header('Cache-Control', 'public, max-age=15, s-maxage=15');
+    }
 }

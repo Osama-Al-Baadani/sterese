@@ -88,6 +88,34 @@ class Product extends Model
             }
         });
 
+        // توحيد الـ SKU والباركود تلقائياً إذا أُدخل أحدهما وتُرك الآخر فارغاً (بشرط عدم تعارضه مع منتج آخر)
+        static::saving(function (Product $product) {
+            $sku = trim((string) ($product->sku ?? ''));
+            $barcode = trim((string) ($product->barcode ?? ''));
+
+            $product->sku = $sku !== '' ? $sku : null;
+            $product->barcode = $barcode !== '' ? $barcode : null;
+
+            if ($product->barcode !== null && $product->sku === null) {
+                $skuTaken = static::where('sku', $product->barcode)
+                    ->when($product->exists, fn ($q) => $q->where('id', '!=', $product->id))
+                    ->exists();
+                if (! $skuTaken) {
+                    $product->sku = $product->barcode;
+                }
+            } elseif ($product->sku !== null && $product->barcode === null) {
+                $barcodeTaken = static::where('barcode', $product->sku)
+                    ->when($product->exists, fn ($q) => $q->where('id', '!=', $product->id))
+                    ->exists()
+                    || ProductBarcode::where('barcode', $product->sku)
+                        ->when($product->exists, fn ($q) => $q->where('product_id', '!=', $product->id))
+                        ->exists();
+                if (! $barcodeTaken) {
+                    $product->barcode = $product->sku;
+                }
+            }
+        });
+
         // Synchronous, not queued — see MeilisearchService's own doc
         // comment for why (a localhost HTTP call is fast enough that a
         // queue just adds the documented stale-worker-class risk for no

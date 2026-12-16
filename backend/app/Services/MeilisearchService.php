@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\Product;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 
@@ -15,7 +16,7 @@ use Illuminate\Support\Facades\Log;
  * PHP/Composer to vet a new dependency's lock-file changes outside the
  * server itself, and Meilisearch's HTTP API is simple enough that Laravel's
  * own Http facade covers it without one.
- *
+ *  
  * Every public method is wrapped against failure — a Meilisearch hiccup
  * must never break saving a product or fail a search outright. Callers
  * check isAvailable() (or just handle an empty/false result) and fall back
@@ -29,16 +30,24 @@ class MeilisearchService
     {
         return Http::baseUrl(config('services.meilisearch.host'))
             ->withToken(config('services.meilisearch.key'))
-            ->timeout(3);
+            ->connectTimeout(0.4)
+            ->timeout(2);
     }
 
     public function isAvailable(): bool
     {
-        try {
-            return $this->client()->timeout(1)->get('/health')->successful();
-        } catch (\Throwable) {
+        $host = trim((string) config('services.meilisearch.host', ''));
+        if ($host === '') {
             return false;
         }
+
+        return Cache::remember('meilisearch_available_v1', 60, function () {
+            try {
+                return $this->client()->timeout(1)->get('/health')->successful();
+            } catch (\Throwable) {
+                return false;
+            }
+        });
     }
 
     /** Creates the index (if missing) and applies the settings search
@@ -76,14 +85,19 @@ class MeilisearchService
 
     public function indexProduct(Product $product): void
     {
+        if (!$this->isAvailable()) {
+            return;
+        }
         try {
-            $this->client()->post('/indexes/' . self::INDEX . '/documents', [[
-                'id' => $product->id,
-                'name' => $product->name,
-                'name_en' => $product->name_en,
-                'sku' => $product->sku,
-                'is_active' => (bool) $product->is_active,
-            ]]);
+            $this->client()->post('/indexes/' . self::INDEX . '/documents', [
+                [
+                    'id' => $product->id,
+                    'name' => $product->name,
+                    'name_en' => $product->name_en,
+                    'sku' => $product->sku,
+                    'is_active' => (bool) $product->is_active,
+                ]
+            ]);
         } catch (\Throwable $e) {
             Log::warning('Meilisearch indexProduct failed', ['product_id' => $product->id, 'error' => $e->getMessage()]);
         }
@@ -115,6 +129,9 @@ class MeilisearchService
 
     public function deleteProduct(int $id): void
     {
+        if (!$this->isAvailable()) {
+            return;
+        }
         try {
             $this->client()->delete('/indexes/' . self::INDEX . "/documents/{$id}");
         } catch (\Throwable $e) {
@@ -127,6 +144,9 @@ class MeilisearchService
      * (null) so they know whether to fall back to the SQL path. */
     public function searchProductIds(string $query, int $limit = 100): ?array
     {
+        if (!$this->isAvailable()) {
+            return null;
+        }
         try {
             $response = $this->client()->post('/indexes/' . self::INDEX . '/search', [
                 'q' => $query,
@@ -153,10 +173,10 @@ class MeilisearchService
                 // — 0.4 يفصل بينهما بهامش واضح بدون ما يقصي نتائج حقيقية.
                 'rankingScoreThreshold' => 0.4,
             ]);
-            if (! $response->successful()) {
+            if (!$response->successful()) {
                 return null;
             }
-            return collect($response->json('hits', []))->pluck('id')->map(fn ($id) => (int) $id)->all();
+            return collect($response->json('hits', []))->pluck('id')->map(fn($id) => (int) $id)->all();
         } catch (\Throwable $e) {
             Log::warning('Meilisearch search failed', ['query' => $query, 'error' => $e->getMessage()]);
             return null;

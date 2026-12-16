@@ -5,6 +5,8 @@ namespace App\Filament\Widgets;
 use App\Models\Order;
 use Filament\Widgets\StatsOverviewWidget as BaseWidget;
 use Filament\Widgets\StatsOverviewWidget\Stat;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 
 class StatsOverview extends BaseWidget
 {
@@ -20,24 +22,40 @@ class StatsOverview extends BaseWidget
 
     protected function getStats(): array
     {
-        $todayPaid    = Order::whereDate('created_at', today())->where('status', 'paid')->count();
-        $todayPending = Order::whereDate('created_at', today())->where('status', 'pending')->count();
-        $totalRevenue = Order::where('status', 'paid')->sum('total');
-        $totalOrders  = Order::count();
+        $stats = Cache::remember('admin_stats_overview_v1', 60, function () {
+            $todayStart = now()->startOfDay()->toDateTimeString();
+
+            $row = DB::table('orders')
+                ->selectRaw(
+                    'COUNT(*) as total_orders, '
+                    . "SUM(CASE WHEN status = 'paid' THEN total ELSE 0 END) as total_revenue, "
+                    . "SUM(CASE WHEN created_at >= ? AND status = 'paid' THEN 1 ELSE 0 END) as today_paid, "
+                    . "SUM(CASE WHEN created_at >= ? AND status = 'pending' THEN 1 ELSE 0 END) as today_pending",
+                    [$todayStart, $todayStart]
+                )
+                ->first();
+
+            return [
+                'todayPaid' => (int) ($row->today_paid ?? 0),
+                'todayPending' => (int) ($row->today_pending ?? 0),
+                'totalRevenue' => (float) ($row->total_revenue ?? 0),
+                'totalOrders' => (int) ($row->total_orders ?? 0),
+            ];
+        });
 
         return [
-            Stat::make('طلبات اليوم المدفوعة', $todayPaid)
+            Stat::make('طلبات اليوم المدفوعة', $stats['todayPaid'])
                 ->description('طلبات مكتملة اليوم')
                 ->color('success')
                 ->icon('heroicon-o-check-circle'),
 
-            Stat::make('طلبات قيد الانتظار', $todayPending)
+            Stat::make('طلبات قيد الانتظار', $stats['todayPending'])
                 ->description('لم تُكتمل بعد')
                 ->color('warning')
                 ->icon('heroicon-o-clock'),
 
-            Stat::make('إجمالي الإيرادات', number_format($totalRevenue, 2) . ' ر.س')
-                ->description('من ' . $totalOrders . ' طلب إجمالاً')
+            Stat::make('إجمالي الإيرادات', number_format($stats['totalRevenue'], 2) . ' ر.س')
+                ->description('من ' . $stats['totalOrders'] . ' طلب إجمالاً')
                 ->color('primary')
                 ->icon('heroicon-o-banknotes'),
         ];

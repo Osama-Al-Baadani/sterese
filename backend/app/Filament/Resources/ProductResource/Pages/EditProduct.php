@@ -16,7 +16,12 @@ class EditProduct extends EditRecord
 
     protected function getHeaderActions(): array
     {
-        return [Actions\DeleteAction::make()->label('حذف')];
+        return [
+            // [جزء الذكاء الاصطناعي]
+            ProductResource::aiScanImageAction(),
+            Actions\DeleteAction::make()->label('حذف'),
+        ];
+
     }
 
     protected function mutateFormDataBeforeFill(array $data): array

@@ -130,7 +130,6 @@ class CouponResource extends Resource
                     ->relationship('products', 'name')
                     ->multiple()
                     ->searchable()
-                    ->preload()
                     ->label('منتجات محددة')
                     ->helperText('اتركه فارغاً ليشمل كل المنتجات — إذا حددت منتجات، يشترط وجود أحدها بالسلة'),
             ])->columns(2),

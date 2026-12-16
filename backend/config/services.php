@@ -36,19 +36,19 @@ return [
     ],
 
     'paymob' => [
-        'api_key'              => env('PAYMOB_API_KEY'),           // legacy 3-step API
-        'secret_key'           => env('PAYMOB_SECRET_KEY'),
-        'public_key'           => env('PAYMOB_PUBLIC_KEY'),
-        'card_integration_id'  => env('PAYMOB_CARD_INTEGRATION_ID', 23389),
+        'api_key' => env('PAYMOB_API_KEY'),           // legacy 3-step API
+        'secret_key' => env('PAYMOB_SECRET_KEY'),
+        'public_key' => env('PAYMOB_PUBLIC_KEY'),
+        'card_integration_id' => env('PAYMOB_CARD_INTEGRATION_ID', 23389),
         'apple_integration_id' => env('PAYMOB_APPLE_INTEGRATION_ID', 23388),
-        'hmac_secret'          => env('PAYMOB_HMAC_SECRET'),
-        'currency'             => env('PAYMOB_CURRENCY', 'SAR'),
+        'hmac_secret' => env('PAYMOB_HMAC_SECRET'),
+        'currency' => env('PAYMOB_CURRENCY', 'SAR'),
     ],
 
     'woocommerce' => [
-        'url'            => env('WOOCOMMERCE_URL'),
-        'key'            => env('WOOCOMMERCE_KEY'),
-        'secret'         => env('WOOCOMMERCE_SECRET'),
+        'url' => env('WOOCOMMERCE_URL'),
+        'key' => env('WOOCOMMERCE_KEY'),
+        'secret' => env('WOOCOMMERCE_SECRET'),
         'webhook_secret' => env('WC_WEBHOOK_SECRET'),
     ],
 
@@ -57,38 +57,40 @@ return [
     ],
 
     'firebase' => [
-        'project_id'      => env('FIREBASE_PROJECT_ID', 'storeseco111'),
-        'credential_path' => env('FIREBASE_CREDENTIAL_PATH',
-            storage_path('app/firebase-service-account.json')),
+        'project_id' => env('FIREBASE_PROJECT_ID', 'storeseco111'),
+        'credential_path' => env(
+            'FIREBASE_CREDENTIAL_PATH',
+            storage_path('app/firebase-service-account.json')
+        ),
     ],
 
     // Self-hosted, localhost-only (no public port) — product search's
     // typo-tolerance engine. See MeilisearchService.
     'meilisearch' => [
         'host' => env('MEILISEARCH_HOST', 'http://127.0.0.1:7700'),
-        'key'  => env('MEILISEARCH_KEY'),
+        'key' => env('MEILISEARCH_KEY'),
     ],
 
     'whatsapp' => [
         // Left empty until the Meta WhatsApp Cloud API app is set up —
         // WhatsAppService falls back to logging (not sending) while any of
         // these is unset.
-        'token'                     => env('WHATSAPP_ACCESS_TOKEN'),
-        'phone_number_id'           => env('WHATSAPP_PHONE_NUMBER_ID'),
-        'template_name'             => env('WHATSAPP_CART_TEMPLATE', 'cart_reminder'),
-        'substitute_template_name'  => env('WHATSAPP_SUBSTITUTE_TEMPLATE', 'substitute_approval'),
+        'token' => env('WHATSAPP_ACCESS_TOKEN'),
+        'phone_number_id' => env('WHATSAPP_PHONE_NUMBER_ID'),
+        'template_name' => env('WHATSAPP_CART_TEMPLATE', 'cart_reminder'),
+        'substitute_template_name' => env('WHATSAPP_SUBSTITUTE_TEMPLATE', 'substitute_approval'),
         'order_confirmation_template' => env('WHATSAPP_ORDER_CONFIRMATION_TEMPLATE', 'order_confirmation'),
-        'language'                  => env('WHATSAPP_TEMPLATE_LANG', 'ar'),
+        'language' => env('WHATSAPP_TEMPLATE_LANG', 'ar'),
         // بوت خدمة العملاء الوارد (WhatsAppWebhookController) — app_secret
         // يوثّق توقيع X-Hub-Signature-256 على كل طلب وارد من Meta، verify_token
         // يُستخدم مرة واحدة فقط وقت تسجيل رابط الويبهوك بلوحة تطبيق Meta.
-        'app_secret'                => env('WHATSAPP_APP_SECRET'),
-        'verify_token'              => env('WHATSAPP_VERIFY_TOKEN'),
+        'app_secret' => env('WHATSAPP_APP_SECRET'),
+        'verify_token' => env('WHATSAPP_VERIFY_TOKEN'),
     ],
 
     'snapchat' => [
         // من Snapchat Ads Manager: Events Manager → إعدادات البكسل/التطبيق
-        'app_id'       => env('SNAPCHAT_APP_ID'),
+        'app_id' => env('SNAPCHAT_APP_ID'),
         'access_token' => env('SNAPCHAT_ACCESS_TOKEN'),
     ],
 
@@ -110,16 +112,16 @@ return [
     // untouched. Use a dedicated test account, never a real customer's.
     'app_review' => [
         'phone' => env('APP_REVIEW_PHONE'),
-        'code'  => env('APP_REVIEW_CODE'),
+        'code' => env('APP_REVIEW_CODE'),
     ],
 
     'connectsaudi' => [
         // Left empty until Connect Saudi issues real credentials — SmsService
         // falls back to logging (not sending) while user/sender_id are unset
         // or neither api_key nor password is set.
-        'user'      => env('CONNECTSAUDI_USER'),
-        'api_key'   => env('CONNECTSAUDI_API_KEY'),
-        'password'  => env('CONNECTSAUDI_PASSWORD'),
+        'user' => env('CONNECTSAUDI_USER'),
+        'api_key' => env('CONNECTSAUDI_API_KEY'),
+        'password' => env('CONNECTSAUDI_PASSWORD'),
         'sender_id' => env('CONNECTSAUDI_SENDER_ID'),
     ],
 
@@ -129,6 +131,14 @@ return [
         // until set — the controller returns 503 rather than ever calling
         // the API with no key.
         'key' => env('OPENAI_API_KEY'),
+    ],
+    'gemini' => [
+        'key' => env('GEMINI_API_KEY'),
+        'text_model' => env('GEMINI_TEXT_MODEL', 'gemini-3.5-flash-lite'),
+        'fallback_text_model' => env('GEMINI_FALLBACK_TEXT_MODEL', 'gemini-3.1-flash-lite'),
+        'image_model' => env('GEMINI_IMAGE_MODEL', 'gemini-3.1-flash-lite-image'),
+        'fallback_image_model' => env('GEMINI_FALLBACK_IMAGE_MODEL', 'gemini-2.5-flash-image'),
+        'daily_limit' => (int) env('AI_ADMIN_DAILY_LIMIT', 300),
     ],
 
 ];

@@ -20,11 +20,14 @@ use App\Http\Controllers\Api\V2\ProductController as V2ProductController;
 use App\Http\Controllers\Api\V2\CategoryController as V2CategoryController;
 use App\Http\Controllers\Api\V2\CouponController as V2CouponController;
 use App\Http\Controllers\Api\V2\BrandController as V2BrandController;
+use App\Http\Controllers\Api\V2\StorefrontController as V2StorefrontController;
 
 // ── V2 catalog (local Filament-managed products/categories, API-key protected) ─
 // The only catalog API — the old WooCommerce-proxying /products, /categories,
 // /brands routes were removed once both the app and website fully moved here.
 Route::prefix('v2')->middleware('api.key')->group(function () {
+    Route::get('/storefront-init', [V2StorefrontController::class, 'init']);
+    Route::get('/category-sections', [V2StorefrontController::class, 'categorySections']);
     Route::get('/products', [V2ProductController::class, 'index']);
     // whereNumber: show(int $id)'s strict type hint throws an uncaught
     // TypeError (500) for any non-numeric id instead of a clean 404 —
@@ -37,7 +40,8 @@ Route::prefix('v2')->middleware('api.key')->group(function () {
     Route::get('/brands', [V2BrandController::class, 'index']);
 });
 
-// ── App Config (banners + offer pages) ───────────────────────────────────────
+// ── App Config & Storefront Version ──────────────────────────────────────────
+Route::get('/storefront-version', [AppConfigController::class, 'storefrontVersion']);
 Route::get('/app-config', [AppConfigController::class, 'index']);
 
 // ── Home Sections (dynamic home screen layout) ────────────────────────────────
@@ -90,7 +94,8 @@ Route::get('/welcome-offer', [CustomerController::class, 'welcomeOffer']);
 // (enforced in OrderController::create); this just caps raw generation.
 Route::post('/welcome-offer/generate-coupon', [CustomerController::class, 'generateWelcomeCoupon'])->middleware('throttle:5,60');
 
-// ── Orders (PayMob payment flow) ──────────────────────────────────────────────
+// ── Orders (PayMob payment flow & Public Tracking) ────────────────────────────
+Route::post('/orders/public-track', [OrderController::class, 'publicTrack'])->middleware('throttle:15,1');
 Route::prefix('paymob-orders')->group(function () {
     Route::post('/create', [OrderController::class, 'create']);
     Route::get('/', [OrderController::class, 'index']);

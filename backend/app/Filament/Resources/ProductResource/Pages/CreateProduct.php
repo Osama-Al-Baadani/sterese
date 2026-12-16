@@ -34,4 +34,13 @@ class CreateProduct extends CreateRecord
     {
         return $this->getResource()::getUrl('index');
     }
+    // =========================================================================
+    // [بداية جزء الذكاء الاصطناعي] — إظهار زر مسح صورة المنتج أعلى صفحة الإضافة
+    // =========================================================================
+    protected function getHeaderActions(): array
+    {
+        return [
+            ProductResource::aiScanImageAction(),
+        ];
+    }
 }

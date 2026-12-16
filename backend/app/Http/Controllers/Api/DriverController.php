@@ -114,7 +114,7 @@ class DriverController extends Controller
 
         return response()->json(['message' => 'تم تحديث حالة الطلب', 'order' => $this->transform($order->fresh())]);
     }
-
+    // رفع صوره الاستلام 
     /** صورة الطلب قبل الخروج من الفرع — إثبات أنه خرج كامل وسليم. */
     public function uploadPickupPhoto(Request $request, Order $order)
     {
@@ -171,7 +171,7 @@ class DriverController extends Controller
 
         return response()->json(['history' => $orders->values()]);
     }
-
+    //هذه الدالة (registerFcmToken) تندرج ضمن مجال الإشعارات (FCM)،
     public function registerFcmToken(Request $request)
     {
         $driver = $this->currentDriver($request);

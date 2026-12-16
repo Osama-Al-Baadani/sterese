@@ -8,6 +8,8 @@ use Illuminate\Http\JsonResponse;
 
 class HomeSectionController extends Controller
 {
+    // [من ضمن عمليات: الصفحة الرئيسية] | اسم الدالة: index
+// الوظيفة: جلب أقسام ومحتوى الصفحة الرئيسية المفعّلة مرتّبة حسب sort_order مع مصدر منتجاتها وبانراتها المخصّصة للتطبيق والويب.
     public function index(): JsonResponse
     {
         $sections = HomeSection::where('visible', true)
@@ -18,24 +20,24 @@ class HomeSectionController extends Controller
                 $webBanners = $s->resolvedBanners('web');
 
                 return [
-                    'id'             => $s->id,
-                    'title'          => $s->title,
-                    'title_en'       => $s->title_en,
-                    'icon'           => $s->icon,
-                    'source_type'    => $s->source_type,
-                    'source_id'      => $s->source_id,
-                    'source_ids'     => $s->source_ids  ?? [],
-                    'product_ids'    => $s->product_ids ?? [],
-                    'products_limit'   => $s->products_limit,
+                    'id' => $s->id,
+                    'title' => $s->title,
+                    'title_en' => $s->title_en,
+                    'icon' => $s->icon,
+                    'source_type' => $s->source_type,
+                    'source_id' => $s->source_id,
+                    'source_ids' => $s->source_ids ?? [],
+                    'product_ids' => $s->product_ids ?? [],
+                    'products_limit' => $s->products_limit,
                     // Backward-compat single fields — first banner in the
                     // list, for any client not yet updated to read the
                     // full "banners"/"banners_web" arrays below.
-                    'banner_url'       => $appBanners[0]['image_url'] ?? '',
-                    'banner_link'      => $appBanners[0]['link']      ?? '',
-                    'banner_url_web'   => $webBanners[0]['image_url'] ?? '',
-                    'banner_link_web'  => $webBanners[0]['link']      ?? '',
-                    'banners'          => $appBanners,
-                    'banners_web'      => $webBanners,
+                    'banner_url' => $appBanners[0]['image_url'] ?? '',
+                    'banner_link' => $appBanners[0]['link'] ?? '',
+                    'banner_url_web' => $webBanners[0]['image_url'] ?? '',
+                    'banner_link_web' => $webBanners[0]['link'] ?? '',
+                    'banners' => $appBanners,
+                    'banners_web' => $webBanners,
                 ];
             });
 

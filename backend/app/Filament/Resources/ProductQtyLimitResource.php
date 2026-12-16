@@ -35,7 +35,6 @@ class ProductQtyLimitResource extends Resource
                 ->label('المنتج')
                 ->relationship('product', 'name')
                 ->searchable()
-                ->preload()
                 ->required()
                 ->live()
                 ->helperText(function ($state) {

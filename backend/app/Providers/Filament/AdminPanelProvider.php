@@ -42,7 +42,8 @@ class AdminPanelProvider extends PanelProvider
             // notifications table just fine, but with no bell icon in the
             // UI at all there was never anywhere for a "your file is ready"
             // message — or its download link — to actually show up.
-            ->databaseNotifications()
+            ->databaseNotifications(isLazy: true)
+            ->databaseNotificationsPolling('120s')
             ->discoverResources(in: app_path('Filament/Resources'), for: 'App\\Filament\\Resources')
             ->discoverPages(in: app_path('Filament/Pages'), for: 'App\\Filament\\Pages')
             ->pages([Pages\Dashboard::class])

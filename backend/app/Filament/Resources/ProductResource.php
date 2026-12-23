@@ -33,6 +33,7 @@ use Filament\Schemas\Schema;
 use Filament\Tables;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Support\HtmlString;
 use App\Jobs\EnrichProductWithAiJob;
 use App\Services\ProductAiService;
 use Filament\Actions\Action;

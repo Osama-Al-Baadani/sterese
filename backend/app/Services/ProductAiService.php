@@ -4,6 +4,8 @@ namespace App\Services;
 
 use App\Models\Brand;
 use App\Models\Category;
+use Illuminate\Http\Client\Pool;
+use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -28,7 +30,7 @@ class ProductAiService
     ];
 
     /**
-     * يتحقق من وجود المفتاح ومن عدم تجاوز الحد اليومي لحماية الرصيد.
+     * يتحقق من وجود المفتاح ومن عدم تجاوز الحد اليومي بشكل ذري (Atomic) لمنع سباق الطلبات.
      */
     private function guardQuota(): string
     {
@@ -38,21 +40,23 @@ class ProductAiService
         }
 
         $limit = (int) config('services.gemini.daily_limit', 300);
-        $cacheKey = 'ai_admin_calls:' . now()->toDateString();
-        $count = (int) Cache::get($cacheKey, 0);
+        if ($limit > 0) {
+            $cacheKey = 'ai_admin_calls:' . now()->toDateString();
+            Cache::add($cacheKey, 0, now()->endOfDay());
+            $count = (int) Cache::increment($cacheKey);
 
-        if ($limit > 0 && $count >= $limit) {
-            throw new RuntimeException("تم الوصول للحد اليومي لطلبات الذكاء الاصطناعي ({$limit} طلب/يوم).");
+            if ($count > $limit) {
+                Cache::decrement($cacheKey);
+                throw new RuntimeException("تم الوصول للحد اليومي لطلبات الذكاء الاصطناعي ({$limit} طلب/يوم).");
+            }
         }
-
-        Cache::put($cacheKey, $count + 1, now()->endOfDay());
 
         return $key;
     }
 
     /**
-     * يرسل الطلب إلى سلسلة نماذج متتالية مع إعادة محاولة سريعة عند أخطاء الضغط المؤقتة (503/429/500)
-     * ومعالجة انقطاع المهلة (ConnectionException) دون إفشال العملية من أول محاولة.
+     * يرسل الطلب إلى سلسلة نماذج متتالية عبر الهيدر x-goog-api-key (بدلاً من الرابط)
+     * مع تجنب إعادة تجربة نموذج غير موجود (404) ومعالجة انقطاع المهلة.
      */
     private function postWithFallback(
         string $primaryModel,
@@ -60,32 +64,43 @@ class ProductAiService
         string $key,
         array $payload,
         int $timeout = 35,
-    ): \Illuminate\Http\Client\Response {
+        bool $allowRetry = true,
+    ): Response {
         @set_time_limit(120);
 
-        $chain = array_values(array_filter([
-            $primaryModel,
-            $fallbackModel && $fallbackModel !== $primaryModel ? $fallbackModel : null,
-            $primaryModel,
-        ]));
+        $chain = [$primaryModel];
+        if ($allowRetry && $fallbackModel && $fallbackModel !== $primaryModel) {
+            $chain[] = $fallbackModel;
+            $chain[] = $primaryModel;
+        }
 
         $lastResponse = null;
+        $notFoundModels = [];
 
         foreach ($chain as $idx => $model) {
+            if (in_array($model, $notFoundModels, true)) {
+                continue;
+            }
+
             if ($idx > 0) {
-                usleep(600_000); // انتظار 0.6 ثانية قبل المحاولة البديلة
+                usleep(1_000_000); // انتظار ثانية واحدة قبل المحاولة البديلة
             }
 
             try {
-                $response = Http::connectTimeout(10)
+                $response = Http::withHeaders(['x-goog-api-key' => $key])
+                    ->connectTimeout(10)
                     ->timeout($timeout)
-                    ->post(self::BASE_URL . "/{$model}:generateContent?key={$key}", $payload);
+                    ->post(self::BASE_URL . "/{$model}:generateContent", $payload);
 
                 if ($response->successful()) {
                     return $response;
                 }
 
                 $lastResponse = $response;
+
+                if ($response->status() === 404) {
+                    $notFoundModels[] = $model;
+                }
 
                 if (!in_array($response->status(), [404, 429, 500, 502, 503, 504], true)) {
                     return $response;
@@ -111,23 +126,31 @@ class ProductAiService
     }
 
     /**
-     * يقلّص أبعاد الصورة في الذاكرة فقط (حد أقصى 1024px JPEG) لإرسالها لـ Gemini بسرعة
-     * فائقة وتقليل احتمالية 503، مع بقاء الصورة الأصلية عالية الدقة على القرص كما هي.
+     * يقلّص أبعاد الصورة في الذاكرة فقط (حد أقصى 1800px JPEG بجودة 92) للحفاظ على وضوح
+     * الأرقام الدقيقة تحت الباركود مع تقليل حجم الرفع، وتبقى الصورة الأصلية على القرص كما هي.
      *
      * @return array{0: string, 1: string} [mime, base64]
      */
-    private function encodeImageForVision(string $fullPath): array
+    private function encodeImageForVision(string $fullPath, int $maxSide = 1800): array
     {
         $raw = (string) file_get_contents($fullPath);
         $mime = mime_content_type($fullPath) ?: 'image/jpeg';
 
+        return $this->encodeRawImage($raw, $mime, $maxSide);
+    }
+
+    /**
+     * يقلّص أبعاد صورة خام (من القرص أو من رابط خارجي) في الذاكرة.
+     *
+     * @return array{0: string, 1: string} [mime, base64]
+     */
+    private function encodeRawImage(string $raw, string $mime, int $maxSide = 1800): array
+    {
         if (function_exists('imagecreatefromstring')) {
             $img = @imagecreatefromstring($raw);
             if ($img !== false) {
                 $w = imagesx($img);
                 $h = imagesy($img);
-                // 1800px بجودة 92 يحافظ على وضوح الأرقام الدقيقة تحت الباركود حتى لو كان صغيراً أو جانبياً
-                $maxSide = 1800;
 
                 if ($w > $maxSide || $h > $maxSide || strlen($raw) > 1_200_000) {
                     $scale = min($maxSide / max($w, 1), $maxSide / max($h, 1), 1.0);
@@ -157,8 +180,27 @@ class ProductAiService
     }
 
     /**
+     * التحقق من أمان الرابط الخارجي لمنع ثغرات SSRF (رفض العناوين الداخلية والخاصة).
+     */
+    private function assertSafePublicUrl(string $url): void
+    {
+        $parts = parse_url($url);
+        $scheme = strtolower((string) ($parts['scheme'] ?? ''));
+        $host = (string) ($parts['host'] ?? '');
+
+        if (!in_array($scheme, ['http', 'https'], true) || $host === '') {
+            throw new RuntimeException('رابط الصورة غير صالح.');
+        }
+
+        $ip = gethostbyname($host);
+        if (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) === false) {
+            throw new RuntimeException('رابط الصورة غير مسموح به.');
+        }
+    }
+
+    /**
      * 1) توليد اسم تسويقي + وصف مختصر وكامل + ترجمة إنجليزية (مخرجات JSON منظمة)
-     * يملأ الحقول الـ 6 الموجودة أصلاً في جدول products (والتي يستخدمها frentend للـ SEO تلقائياً).
+     * يملأ الحقول الـ 6 الموجودة أصلاً في جدول products (والتي يستخدمها الواجهة للـ SEO تلقائياً).
      */
     public function generateCopyAndTranslate(array $input): array
     {
@@ -184,7 +226,10 @@ class ProductAiService
             '   - جملة أو جملتان واضحتان تذكر فائدة المنتج وتناسب أسلوب التسوق السعودي اليومي.',
             '',
             '3. الوصف الكامل (description / description_en):',
-            '   - نص منسق بنقاط واضحة (•) بدون أي وسوم HTML.',
+            '   - اجعله وصفاً تفصيلياً غنياً ومقنعاً بطول لا يقل عن 120 إلى 200 كلمة (وليس سطرين فقط)، بدون أي وسوم HTML، ومقسماً بوضوح إلى:',
+            '     1) فقرة تعريفية افتتاحية جذابة (2–3 جمل) تشرح فائدة المنتج ولماذا يختاره العميل.',
+            '     2) عنوان «أهم المميزات:» (وبالإنجليزية «Key Features:») يتبعه 5 إلى 7 نقاط تفصيلية تبدأ بـ (•) تغطي الجودة، الاستخدام اليومي، حجم العبوة، والقيمة الاقتصادية.',
+            '     3) سطر ختامي قصير لنصيحة الاستخدام أو التخزين المناسب.',
             '   - كيّف أسلوب الوصف حسب قسم المنتج تلقائياً:',
             '     • مقاضي/أغذية: الاستخدامات، القوام/الطعم، حجم العبوة، ومناسبة للتخزين أو الاستخدام اليومي.',
             '     • خضار وفواكه: الطزاجة، الانتقاء اليومي، والاستخدامات بالمطبخ.',
@@ -244,7 +289,6 @@ class ProductAiService
         $raw = $response->json('candidates.0.content.parts.0.text', '{}');
         $decoded = json_decode((string) $raw, true) ?: [];
 
-        // قصّ آمن لحدود أعمدة قاعدة البيانات وFilament
         return [
             'name' => Str::limit(trim((string) ($decoded['name'] ?? '')), 200, ''),
             'name_en' => Str::limit(trim((string) ($decoded['name_en'] ?? '')), 200, ''),
@@ -260,18 +304,17 @@ class ProductAiService
      */
     public function analyzeProductImage(string $relativePublicPath): array
     {
-        $key = $this->guardQuota();
-        $model = (string) config('services.gemini.text_model', 'gemini-3.5-flash-lite');
-        $fallback = (string) config('services.gemini.fallback_text_model', 'gemini-3.1-flash-lite');
-
         if (!Storage::disk('public')->exists($relativePublicPath)) {
             throw new RuntimeException('ملف الصورة غير موجود على القرص.');
         }
 
-        $fullPath = Storage::disk('public')->path($relativePublicPath);
-        [$mime, $base64] = $this->encodeImageForVision($fullPath);
+        $key = $this->guardQuota();
+        $model = (string) config('services.gemini.text_model', 'gemini-3.5-flash-lite');
+        $fallback = (string) config('services.gemini.fallback_text_model', 'gemini-3.1-flash-lite');
 
-        // تمرير التصنيفات والعلامات التجارية الحقيقية من قاعدة بياناتك ليختار ID صحيح
+        $fullPath = Storage::disk('public')->path($relativePublicPath);
+        [$mime, $base64] = $this->encodeImageForVision($fullPath, 1800);
+
         $categoriesMap = Category::treeOptions();
         $brandsMap = Brand::orderBy('name')->pluck('name', 'id')->all();
 
@@ -298,7 +341,8 @@ class ProductAiService
             '   - إذا كانت هذه العلامة التجارية موجودة في القائمة التالية ضع رقمها في brand_id، وإذا كانت علامة تجارية حقيقية ومعروفة للمنتج لكنها غير موجودة في القائمة ضع brand_id = null واكتب اسمها في detected_brand_ar و detected_brand_en ليتم إنشاؤها تلقائياً:',
             json_encode($brandsMap, JSON_UNESCAPED_UNICODE),
             '6. الأوصاف (short_description / short_description_en / description / description_en):',
-            '   - وصف مختصر مناسب للـ SEO (110–160 حرفاً) ووصف كامل مرتب بنقاط (•) بدون HTML وبناءً فقط على ما يظهر في الصورة.',
+            '   - الوصف المختصر (short_description / short_description_en): مناسب للـ SEO بطول 110–160 حرفاً.',
+            '   - الوصف الكامل (description / description_en): وصف تفصيلي غني بطول 120–200 كلمة (وليس سطرين مختصرين) بدون HTML، يتكون من: فقرة تعريفية (2–3 جمل) + عنوان «أهم المميزات:» (Key Features:) يتبعه 5 إلى 7 نقاط تفصيلية تبدأ بـ (•) + سطر ختامي للاستخدام أو التخزين، مع الالتزام بما يظهر في الصورة دون اختراع مواصفات غير موجودة.',
         ]);
 
         $schema = [
@@ -354,7 +398,6 @@ class ProductAiService
 
         $decoded = json_decode((string) $response->json('candidates.0.content.parts.0.text', '{}'), true) ?: [];
 
-        // التحقق من صحة المعرّفات حتى لا يمرر النموذج ID غير موجود في قاعدة البيانات
         $unit = in_array($decoded['unit'] ?? '', self::ALLOWED_UNITS, true) ? $decoded['unit'] : 'piece';
 
         $validCategoryIds = array_values(array_intersect(
@@ -366,7 +409,6 @@ class ProductAiService
             ? (int) $decoded['brand_id']
             : null;
 
-        // فلتر أمان: استبعاد اسم المتجر ("المخازن الاقتصادية") وأسماء الموردين/المستوردين
         $isStoreOrSupplierName = static function (string $label): bool {
             $norm = mb_strtolower(trim($label));
             if ($norm === '') {
@@ -405,7 +447,6 @@ class ProductAiService
             $brandId = null;
         }
 
-        // إذا لم تكن العلامة التجارية المعروفة موجودة في جدول brands بعد، ننشئها تلقائياً
         if ($brandId === null) {
             $detAr = Str::limit(trim((string) ($decoded['detected_brand_ar'] ?? '')), 80, '');
             $detEn = Str::limit(trim((string) ($decoded['detected_brand_en'] ?? '')), 80, '');
@@ -418,25 +459,29 @@ class ProductAiService
             ) {
                 $existingBrand = Brand::query()
                     ->where('name', $primaryBrandName)
-                    ->when($detEn !== '', fn ($q) => $q->orWhere('name_en', $detEn)->orWhere('name', $detEn))
+                    ->when($detEn !== '', fn($q) => $q->orWhere('name_en', $detEn)->orWhere('name', $detEn))
                     ->first();
 
                 if ($existingBrand) {
                     $brandId = $existingBrand->id;
                 } else {
-                    $createdBrand = Brand::create([
-                        'name' => $primaryBrandName,
-                        'name_en' => $detEn !== '' ? $detEn : null,
-                        'slug' => Brand::generateUniqueSlug($detEn !== '' ? $detEn : $primaryBrandName),
-                        'is_active' => true,
-                    ]);
-                    $brandId = $createdBrand->id;
+                    try {
+                        $createdBrand = Brand::create([
+                            'name' => $primaryBrandName,
+                            'name_en' => $detEn !== '' ? $detEn : null,
+                            'slug' => Brand::generateUniqueSlug($detEn !== '' ? $detEn : $primaryBrandName),
+                            'is_active' => true,
+                        ]);
+                        $brandId = $createdBrand->id;
+                    } catch (\Throwable) {
+                        $brandId = Brand::query()->where('name', $primaryBrandName)->value('id');
+                    }
                 }
             }
         }
 
-        $arabicDigits = ['٠','١','٢','٣','٤','٥','٦','٧','٨','٩'];
-        $latinDigits  = ['0','1','2','3','4','5','6','7','8','9'];
+        $arabicDigits = ['٠', '١', '٢', '٣', '٤', '٥', '٦', '٧', '٨', '٩'];
+        $latinDigits = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9'];
         $normalizedRaw = isset($decoded['barcode'])
             ? str_replace($arabicDigits, $latinDigits, (string) $decoded['barcode'])
             : '';
@@ -447,14 +492,11 @@ class ProductAiService
 
         $barcode = null;
         if ($rawBarcode !== '' && $this->isValidGtin($rawBarcode)) {
-            // الباركود المقروء من الصورة صحيح رياضياً 100%
             $barcode = $rawBarcode;
         } else {
-            // إذا لم يُقرأ باركود من الصورة أو كان رقم منه غير واضح، نبحث عن الباركود المؤكد للمنتج
             if ($cleanName !== '' || $cleanNameEn !== '') {
                 $barcode = $this->lookupSaudiBarcode($cleanName, $cleanNameEn);
             }
-            // وإن لم نجده في البحث الخارجي وكان هناك باركود مقروء فعلياً من الصورة (6-14 رقماً)، نحتفظ به ولا نحذفه
             if ($barcode === null && strlen($rawBarcode) >= 6 && strlen($rawBarcode) <= 14) {
                 $barcode = $rawBarcode;
             }
@@ -480,27 +522,27 @@ class ProductAiService
      */
     public function transformProductImage(string $sourcePathOrUrl, string $mode = 'remove_bg'): string
     {
-        $key = $this->guardQuota();
-        $model = (string) config('services.gemini.image_model', 'gemini-3.1-flash-lite-image');
-        $fallback = (string) config('services.gemini.fallback_image_model', 'gemini-2.5-flash-image');
-
         if (str_starts_with($sourcePathOrUrl, 'http://') || str_starts_with($sourcePathOrUrl, 'https://')) {
+            $this->assertSafePublicUrl($sourcePathOrUrl);
+
             $imgRes = Http::timeout(20)->get($sourcePathOrUrl);
             if (!$imgRes->successful() || $imgRes->body() === '') {
                 throw new RuntimeException('تعذّر تحميل صورة المنتج من الرابط الخارجي.');
             }
-            $bytes = $imgRes->body();
             $contentType = (string) $imgRes->header('Content-Type');
-            $mime = trim(explode(';', $contentType)[0]) ?: 'image/jpeg';
-            $base64 = base64_encode($bytes);
+            $rawMime = trim(explode(';', $contentType)[0]) ?: 'image/jpeg';
+            [$mime, $base64] = $this->encodeRawImage($imgRes->body(), $rawMime, 1600);
         } else {
             if (!Storage::disk('public')->exists($sourcePathOrUrl)) {
                 throw new RuntimeException('الصورة المحددة غير موجودة محلياً.');
             }
             $fullPath = Storage::disk('public')->path($sourcePathOrUrl);
-            $mime = mime_content_type($fullPath) ?: 'image/jpeg';
-            $base64 = base64_encode((string) file_get_contents($fullPath));
+            [$mime, $base64] = $this->encodeImageForVision($fullPath, 1600);
         }
+
+        $key = $this->guardQuota();
+        $model = (string) config('services.gemini.image_model', 'gemini-3.1-flash-lite-image');
+        $fallback = (string) config('services.gemini.fallback_image_model', 'gemini-2.5-flash-image');
 
         $instruction = match ($mode) {
             'ad_banner' => implode(' ', [
@@ -560,8 +602,7 @@ class ProductAiService
     }
 
     /**
-     * فحص رياضي لرقم الباركود (GS1 Check-Digit) للأطوال القياسية (EAN-8, UPC-A 12, EAN-13, GTIN-14)
-     * لمنع أي أرقام عشوائية أو تواريخ Unix من المرور كباركود.
+     * فحص رياضي لرقم الباركود (GS1 Check-Digit) للأطوال القياسية (EAN-8, UPC-A 12, EAN-13, GTIN-14).
      */
     public function isValidGtin(string $code): bool
     {
@@ -570,10 +611,6 @@ class ProductAiService
         }
         $len = strlen($code);
         if (!in_array($len, [8, 12, 13, 14], true)) {
-            return false;
-        }
-        // استبعاد طوابع الوقت (Unix timestamps بالمللي ثانية تبدأ بـ 16 أو 17 وطولها 13)
-        if ($len === 13 && (str_starts_with($code, '16') || str_starts_with($code, '17'))) {
             return false;
         }
 
@@ -588,8 +625,8 @@ class ProductAiService
     }
 
     /**
-     * البحث عن الباركود الحقيقي للمنتج عبر قواعد البيانات المفتوحة للمنتجات (السعودية والعالمية)
-     * ثم معرفة Gemini لرموز GS1 المعتمدة في السوق السعودي، مع فحص رقم التحقق الرياضي (GS1 Check-Digit).
+     * البحث المتوازي عن الباركود الحقيقي للمنتج عبر قواعد البيانات المفتوحة،
+     * ثم استخدام Gemini للمطابقة فقط ضمن النتائج المسترجعة (منعاً لتخمين أرقام خاطئة).
      */
     public function lookupSaudiBarcode(string $nameAr, ?string $nameEn = null): ?string
     {
@@ -599,10 +636,6 @@ class ProductAiService
             return null;
         }
 
-        $candidates = [];
-
-        // 1) قواعد البيانات المفتوحة الرسمية (غذائية + منظفات ومنزلية + عناية شخصية)
-        // نزيل أرقام الأحجام/الأوزان من عبارة البحث لأن Open*Facts تحفظ الحجم في حقل quantity منفصل
         $stripSizes = static function (string $s): string {
             $cleaned = preg_replace('/\b\d+(?:[.,]\d+)?\s*(?:ml|l|ltr|liter|litre|g|gr|gm|kg|pcs|pack|مل|لتر|جم|جرام|غ|كجم|كيلو|حبة|حبه|قطع|قطعة|علبة|كيس|رول)\b/iu', ' ', $s);
             $cleaned = trim((string) preg_replace('/\s+/u', ' ', (string) $cleaned));
@@ -615,78 +648,87 @@ class ProductAiService
             $nameAr !== '' ? $stripSizes($nameAr) : null,
         ])));
 
+        if (empty($searchTerms)) {
+            return null;
+        }
+
         $openApis = [
             'https://world.openfoodfacts.org/cgi/search.pl',
             'https://world.openproductsfacts.org/cgi/search.pl',
             'https://world.openbeautyfacts.org/cgi/search.pl',
         ];
 
-        foreach ($openApis as $apiUrl) {
-            foreach ($searchTerms as $term) {
-                if (count($candidates) >= 25) {
-                    break 2;
-                }
-                try {
-                    $off = Http::withHeaders(['User-Agent' => 'StoresecoPanel/1.0'])
-                        ->connectTimeout(3)
-                        ->timeout(6)
-                        ->get($apiUrl, [
-                            'search_terms' => $term,
-                            'search_simple' => 1,
-                            'action' => 'process',
-                            'json' => 1,
-                            'page_size' => 15,
-                            'fields' => 'code,product_name,product_name_ar,quantity,brands',
-                        ]);
+        $candidates = [];
 
-                    if ($off->successful()) {
-                        foreach ($off->json('products', []) as $p) {
-                            $code = preg_replace('/\D+/', '', (string) ($p['code'] ?? ''));
-                            if ($this->isValidGtin($code)) {
-                                $title = trim(implode(' | ', array_filter([
-                                    $p['brands'] ?? '',
-                                    $p['product_name_ar'] ?? '',
-                                    $p['product_name'] ?? '',
-                                    $p['quantity'] ?? '',
-                                ])));
-                                if ($title !== '') {
-                                    $candidates[$code] = $title;
-                                }
+        try {
+            $responses = Http::pool(function (Pool $pool) use ($openApis, $searchTerms) {
+                $reqs = [];
+                foreach ($openApis as $apiUrl) {
+                    foreach ($searchTerms as $term) {
+                        $reqs[] = $pool->withHeaders(['User-Agent' => 'StoresecoPanel/1.0'])
+                            ->connectTimeout(3)
+                            ->timeout(5)
+                            ->get($apiUrl, [
+                                'search_terms' => $term,
+                                'search_simple' => 1,
+                                'action' => 'process',
+                                'json' => 1,
+                                'page_size' => 15,
+                                'fields' => 'code,product_name,product_name_ar,quantity,brands',
+                            ]);
+                    }
+                }
+                return $reqs;
+            });
+
+            foreach ($responses as $off) {
+                if (!$off instanceof Response || !$off->successful()) {
+                    continue;
+                }
+                foreach ($off->json('products', []) as $p) {
+                    $code = preg_replace('/\D+/', '', (string) ($p['code'] ?? ''));
+                    if ($this->isValidGtin($code)) {
+                        $title = trim(implode(' | ', array_filter([
+                            $p['brands'] ?? '',
+                            $p['product_name_ar'] ?? '',
+                            $p['product_name'] ?? '',
+                            $p['quantity'] ?? '',
+                        ])));
+                        if ($title !== '') {
+                            $candidates[$code] = $title;
+                            if (count($candidates) >= 25) {
+                                break 2;
                             }
                         }
                     }
-                } catch (\Throwable) {
-                    // ignore transient network timeout on optional open catalog
                 }
             }
+        } catch (\Throwable) {
+            // تجاهل أخطاء الشبكة المؤقتة في قواعد البيانات المفتوحة
         }
 
-        // 2) مطابقة/استخراج الباركود السعودي المعتمد عبر Gemini مع فحص GS1 Check-Digit الصارم
+        // لا نطلب من Gemini تخمين باركود من ذاكرته إذا لم توجد نتائج حقيقية
+        if (empty($candidates)) {
+            return null;
+        }
+
         try {
-            $key = (string) config('services.gemini.key');
-            if ($key === '') {
-                return null;
-            }
+            $key = $this->guardQuota();
             $model = (string) config('services.gemini.text_model', 'gemini-3.5-flash-lite');
-            $fallback = (string) config('services.gemini.fallback_text_model', 'gemini-3.1-flash-lite');
 
             $promptLines = [
-                'نحتاج رقم الباركود التجاري الحقيقي (EAN-13 / GTIN) المتداول في المتاجر السعودية (مثل بنده، الدانوب، التميمي، العثيم، نينجا) لهذا المنتج:',
+                'اختر رقم الباركود المطابق تماماً لهذا المنتج وحجمه من القائمة التالية فقط:',
                 "الاسم العربي: {$nameAr}",
                 "الاسم الإنجليزي: {$nameEn}",
+                'النتائج المتاحة:',
             ];
 
-            if (!empty($candidates)) {
-                $promptLines[] = 'توجد هذه النتائج من قواعد بيانات المنتجات المفتوحة:';
-                foreach ($candidates as $code => $title) {
-                    $promptLines[] = "- {$code}: {$title}";
-                }
-                $promptLines[] = 'إذا كان أحد هذه الأرقام يطابق نفس المنتج والحجم بالضبط فأعده، وإلا إذا كنت تعرف رقم الباركود الرسمي المؤكد للمنتج في السوق السعودي (خصوصاً البادئ بـ 628 أو باركود الشركة المصنعة المعتمد) فأعده. لا تخمّن أي رقم غير مؤكد وأعد null عند عدم التأكد.';
-            } else {
-                $promptLines[] = 'إذا كنت تعرف رقم الباركود الرسمي المؤكد (EAN-13 / UPC) لهذا المنتج وحجمه في السوق السعودي (خصوصاً البادئ بـ 628 أو باركود الشركة المصنعة المعتمد) فأعده، وإذا لم تكن متأكداً تماماً فأعد null بدون أي تخمين.';
+            foreach ($candidates as $code => $title) {
+                $promptLines[] = "- {$code}: {$title}";
             }
+            $promptLines[] = 'أعد الرقم المطابق من القائمة أعلاه فقط، أو أعد null إذا لم يكن أي منها يطابق نفس المنتج والحجم بدقة.';
 
-            $res = $this->postWithFallback($model, $fallback, $key, [
+            $res = $this->postWithFallback($model, null, $key, [
                 'contents' => [['parts' => [['text' => implode("\n", $promptLines)]]]],
                 'generationConfig' => [
                     'temperature' => 0.0,
@@ -698,12 +740,12 @@ class ProductAiService
                         ],
                     ],
                 ],
-            ], 15);
+            ], 12, false);
 
             if ($res->successful()) {
                 $decoded = json_decode((string) $res->json('candidates.0.content.parts.0.text', '{}'), true) ?: [];
                 $picked = preg_replace('/\D+/', '', (string) ($decoded['barcode'] ?? ''));
-                if ($picked !== '' && $this->isValidGtin($picked)) {
+                if ($picked !== '' && isset($candidates[$picked])) {
                     return $picked;
                 }
             }

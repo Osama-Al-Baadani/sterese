@@ -9,7 +9,7 @@ use App\Http\Controllers\PrintOrderController;
 use App\Http\Controllers\PushSubscriptionController;
 use App\Http\Controllers\SubstituteApprovalController;
 use Illuminate\Support\Facades\Route;
-
+use App\Http\Controllers\AdminAiStudioController;
 Route::get('/', function () {
     return view('welcome');
 });
@@ -56,3 +56,13 @@ Route::middleware('auth')->group(function () {
 // called via JS from inside an already-authenticated panel session, so it
 // was never hit). Guarded directly in the controller instead.
 Route::get('/orders/dispatch-sheet', DispatchSheetController::class)->name('orders.dispatch-sheet');
+
+
+// استوديو المنتجات بالذكاء الاصطناعي — محمي داخل AdminAiStudioController عبر abort_unless
+Route::prefix('admin-ai-studio')->name('admin-ai-studio.')->group(function () {
+    Route::get('/categories', [AdminAiStudioController::class, 'categories'])->name('categories');
+    Route::get('/products', [AdminAiStudioController::class, 'products'])->name('products');
+    Route::post('/analyze', [AdminAiStudioController::class, 'analyze'])->name('analyze');
+    Route::post('/products', [AdminAiStudioController::class, 'store'])->name('products.store');
+    Route::patch('/products/{product}', [AdminAiStudioController::class, 'update'])->name('products.update');
+});

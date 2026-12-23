@@ -34,7 +34,7 @@ class StorefrontController extends Controller
             $sectionsWithProducts = [];
 
             foreach ($rawSections as $sec) {
-                $products = $this->resolveSectionProducts($sec);
+                $products = $this->resolveSectionProducts($sec, $categories);
                 $sectionsWithProducts[] = [
                     'section' => $sec,
                     'products' => $products,
@@ -69,7 +69,7 @@ class StorefrontController extends Controller
                         'banners' => [],
                         'banners_web' => [],
                     ];
-                    $products = $this->resolveSectionProducts($fallbackSec);
+                    $products = $this->resolveSectionProducts($fallbackSec, $categories);
                     if (!empty($products)) {
                         $sectionsWithProducts[] = [
                             'section' => $fallbackSec,
@@ -159,7 +159,43 @@ class StorefrontController extends Controller
             ->header('Cache-Control', 'public, max-age=60, s-maxage=300, stale-while-revalidate=600');
     }
 
-    private function resolveSectionProducts(array $section): array
+    /**
+     * يوسّع معرّفات الأقسام الرئيسية لتشمل جميع الأقسام الفرعية التابعة لها
+     * حتى تجلب أقسام الرئيسية المنتجات المربوطة بالأقسام الفرعية.
+     *
+     * @param  int[]  $seedIds
+     * @param  array<int, array<string, mixed>>  $categories
+     * @return int[]
+     */
+    private function expandCategoryIds(array $seedIds, array $categories): array
+    {
+        $childrenByParent = [];
+        foreach ($categories as $c) {
+            $pid = (int) ($c['parent'] ?? 0);
+            if ($pid > 0) {
+                $childrenByParent[$pid][] = (int) $c['id'];
+            }
+        }
+
+        $all = array_fill_keys($seedIds, true);
+        $frontier = $seedIds;
+        for ($depth = 0; $depth < 6 && !empty($frontier); $depth++) {
+            $next = [];
+            foreach ($frontier as $pid) {
+                foreach ($childrenByParent[$pid] ?? [] as $cid) {
+                    if (!isset($all[$cid])) {
+                        $all[$cid] = true;
+                        $next[] = $cid;
+                    }
+                }
+            }
+            $frontier = $next;
+        }
+
+        return array_keys($all);
+    }
+
+    private function resolveSectionProducts(array $section, array $categories = []): array
     {
         $limit = min(max((int) ($section['products_limit'] ?? 12), 1), 40);
         $query = [
@@ -181,7 +217,8 @@ class StorefrontController extends Controller
                     if (empty($sourceIds)) {
                         return [];
                     }
-                    $query['category'] = implode(',', $sourceIds);
+                    $expanded = !empty($categories) ? $this->expandCategoryIds($sourceIds, $categories) : $sourceIds;
+                    $query['category'] = implode(',', $expanded);
                     break;
                 case 'tag':
                     if (empty($sourceIds)) {

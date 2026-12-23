@@ -17,7 +17,7 @@ use Filament\Forms\Components\Toggle;
 use Illuminate\Support\Facades\Storage;
 use Filament\Notifications\Notification;
 use Filament\Resources\Pages\ListRecords;
-
+use App\Filament\Pages\ProductAiStudio;
 class ListProducts extends ListRecords
 {
     protected static string $resource = ProductResource::class;
@@ -43,6 +43,12 @@ class ListProducts extends ListRecords
                 ->icon('heroicon-o-arrow-path')
                 ->importer(ProductUpdateImporter::class)
                 ->visible(fn() => auth()->user()?->can('Import:Product') ?? false),
+            Actions\Action::make('aiStudio')
+                ->label('استوديو AI')
+                ->icon('heroicon-o-sparkles')
+                ->color('info')
+                ->url(fn() => ProductAiStudio::getUrl())
+                ->visible(fn() => ProductAiStudio::canAccess()),
             // زر منفصل لاستيراد المنتجات من ملف إكسل (.xlsx) مباشرة بدون تحويله إلى CSV
             Actions\Action::make('importExcel')
                 ->label('استيراد إكسل')
@@ -65,7 +71,7 @@ class ListProducts extends ListRecords
                     Select::make('parent_category_id')
                         ->label('القسم الرئيسي (اختياري)')
                         ->helperText('إذا تركته فارغاً سيتم استخدام اسم ملف الإكسل تلقائياً كقسم رئيسي.')
-                        ->options(fn () => Category::whereNull('parent_id')->pluck('name', 'id')->all())
+                        ->options(fn() => Category::whereNull('parent_id')->pluck('name', 'id')->all())
                         ->searchable()
                         ->nullable(),
                     TextInput::make('new_parent_category')
@@ -73,9 +79,9 @@ class ListProducts extends ListRecords
                         ->placeholder('مثال: المنظفات والعناية بالمنزل')
                         ->helperText('اختياري: إذا تركته فارغاً سيُنشأ القسم الرئيسي تلقائياً من اسم ملف الإكسل.'),
                     Toggle::make('download_images')
-                        ->label('تحميل جميع صور المنتجات من الروابط')
-                        ->helperText('يتم تحميل الصورة الرئيسية وكل الصور الفرعية وحفظها لتظهر في المتجر.')
-                        ->default(true),
+                        ->label('تحميل صور المنتجات محلياً على السيرفر')
+                        ->helperText('اتركه مطفأً (الأسرع) لحفظ روابط الصور مباشرة بدون تحميل. فعّله فقط إذا أردت نسخ الصور إلى السيرفر.')
+                        ->default(false),
                     Toggle::make('clear_existing')
                         ->label('مسح المنتجات والأقسام القديمة قبل الاستيراد')
                         ->helperText('تنبيه: سيحذف جميع المنتجات والأقسام الحالية قبل إدخال بيانات ملف الإكسل.')
@@ -84,23 +90,23 @@ class ListProducts extends ListRecords
                 ->action(function (array $data) {
                     $path = Storage::disk('local')->path($data['file']);
 
-                    $parentCategoryId = ! empty($data['parent_category_id']) ? (int) $data['parent_category_id'] : null;
+                    $parentCategoryId = !empty($data['parent_category_id']) ? (int) $data['parent_category_id'] : null;
                     $newParentName = trim((string) ($data['new_parent_category'] ?? ''));
 
-                    if ($parentCategoryId === null && $newParentName === '' && ! empty($data['original_file_name'])) {
+                    if ($parentCategoryId === null && $newParentName === '' && !empty($data['original_file_name'])) {
                         $newParentName = trim(pathinfo((string) $data['original_file_name'], PATHINFO_FILENAME));
                     }
 
                     if ($newParentName !== '') {
                         $parentCategoryId = Category::firstOrCreate([
-                            'name'      => $newParentName,
+                            'name' => $newParentName,
                             'parent_id' => null,
                         ])->id;
                     }
 
                     try {
                         $stats = (new ExcelProductImportService(
-                            downloadImages: (bool) ($data['download_images'] ?? true),
+                            downloadImages: (bool) ($data['download_images'] ?? false),
                             parentCategoryId: $parentCategoryId,
                             clearExisting: (bool) ($data['clear_existing'] ?? false),
                         ))->import($path);

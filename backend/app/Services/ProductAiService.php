@@ -205,8 +205,8 @@ class ProductAiService
     public function generateCopyAndTranslate(array $input): array
     {
         $key = $this->guardQuota();
-        $model = (string) config('services.gemini.text_model', 'gemini-3.5-flash-lite');
-        $fallback = (string) config('services.gemini.fallback_text_model', 'gemini-3.1-flash-lite');
+        $model = (string) config('services.gemini.text_model', 'gemini-2.5-flash');
+        $fallback = (string) config('services.gemini.fallback_text_model', 'gemini-3-flash-preview');
 
         $prompt = implode("\n", [
             'أنت خبير تسويق إلكتروني وSEO لمتجر "المخازن الاقتصادية" (storeseco.com) في الرياض - السعودية، شعاره "أسعار أوفر لحياة أفضل".',
@@ -309,8 +309,8 @@ class ProductAiService
         }
 
         $key = $this->guardQuota();
-        $model = (string) config('services.gemini.text_model', 'gemini-3.5-flash-lite');
-        $fallback = (string) config('services.gemini.fallback_text_model', 'gemini-3.1-flash-lite');
+        $model = (string) config('services.gemini.text_model', 'gemini-2.5-flash');
+        $fallback = (string) config('services.gemini.fallback_text_model', 'gemini-3-flash-preview');
 
         $fullPath = Storage::disk('public')->path($relativePublicPath);
         [$mime, $base64] = $this->encodeImageForVision($fullPath, 1800);
@@ -541,8 +541,8 @@ class ProductAiService
         }
 
         $key = $this->guardQuota();
-        $model = (string) config('services.gemini.image_model', 'gemini-3.1-flash-lite-image');
-        $fallback = (string) config('services.gemini.fallback_image_model', 'gemini-2.5-flash-image');
+        $model = (string) config('services.gemini.image_model', 'gemini-2.5-flash-image');
+        $fallback = (string) config('services.gemini.fallback_image_model', 'gemini-3.1-flash-image-preview');
 
         $instruction = match ($mode) {
             'ad_banner' => implode(' ', [
@@ -714,7 +714,7 @@ class ProductAiService
 
         try {
             $key = $this->guardQuota();
-            $model = (string) config('services.gemini.text_model', 'gemini-3.5-flash-lite');
+            $model = (string) config('services.gemini.text_model', 'gemini-2.5-flash');
 
             $promptLines = [
                 'اختر رقم الباركود المطابق تماماً لهذا المنتج وحجمه من القائمة التالية فقط:',

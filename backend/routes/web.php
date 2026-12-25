@@ -62,6 +62,7 @@ Route::get('/orders/dispatch-sheet', DispatchSheetController::class)->name('orde
 Route::prefix('admin-ai-studio')->name('admin-ai-studio.')->group(function () {
     Route::get('/categories', [AdminAiStudioController::class, 'categories'])->name('categories');
     Route::get('/products', [AdminAiStudioController::class, 'products'])->name('products');
+    Route::get('/image-proxy', [AdminAiStudioController::class, 'imageProxy'])->name('image-proxy');
     Route::post('/analyze', [AdminAiStudioController::class, 'analyze'])->name('analyze');
     Route::post('/products', [AdminAiStudioController::class, 'store'])->name('products.store');
     Route::patch('/products/{product}', [AdminAiStudioController::class, 'update'])->name('products.update');

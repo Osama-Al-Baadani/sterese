@@ -134,10 +134,10 @@ return [
     ],
     'gemini' => [
         'key' => env('GEMINI_API_KEY'),
-        'text_model' => env('GEMINI_TEXT_MODEL', 'gemini-3.5-flash-lite'),
-        'fallback_text_model' => env('GEMINI_FALLBACK_TEXT_MODEL', 'gemini-3.1-flash-lite'),
-        'image_model' => env('GEMINI_IMAGE_MODEL', 'gemini-3.1-flash-lite-image'),
-        'fallback_image_model' => env('GEMINI_FALLBACK_IMAGE_MODEL', 'gemini-2.5-flash-image'),
+        'text_model' => env('GEMINI_TEXT_MODEL', 'gemini-2.5-flash'),
+        'fallback_text_model' => env('GEMINI_FALLBACK_TEXT_MODEL', 'gemini-3-flash-preview'),
+        'image_model' => env('GEMINI_IMAGE_MODEL', 'gemini-2.5-flash-image'),
+        'fallback_image_model' => env('GEMINI_FALLBACK_IMAGE_MODEL', 'gemini-3.1-flash-image-preview'),
         'daily_limit' => (int) env('AI_ADMIN_DAILY_LIMIT', 300),
     ],
 

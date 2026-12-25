@@ -30,14 +30,15 @@ class ExcelProductImportService
         'barcode'          => ['الباركود', 'barcode'],
         'brand'            => ['العلامة التجارية', 'brand'],
         'name'             => ['اسم المنتج (عربي)', 'الاسم', 'name'],
-        'name_en'          => ['اسم المنتج (إنجليزي)', 'الاسم (إنجليزي)', 'name_en'],
+        'name_en'          => ['اسم المنتج (إنجليزي)', 'الاسم (إنجليزي)', 'الاسم Eg', 'الاسم eg', 'name_en'],
         'description'      => ['الوصف (عربي)', 'الوصف الكامل', 'description'],
-        'description_en'   => ['الوصف (إنجليزي)', 'الوصف الكامل (إنجليزي)', 'description_en'],
+        'description_en'   => ['الوصف (إنجليزي)', 'الوصف الكامل (إنجليزي)', 'الوصف الكامل Eg', 'الوصف الكامل eg', 'description_en'],
         'short_description' => ['وصف مختصر', 'short_description'],
+        'short_description_en' => ['وصف مختصر (إنجليزي)', 'وصف مختصر Eg', 'وصف مختصر eg', 'short_description_en'],
         'parent_category'  => ['القسم الرئيسي', 'التصنيف الرئيسي', 'القسم الرئيسي (عربي)', 'main_category', 'parent_category'],
         'categories'       => ['الأقسام الفرعية (عربي)', 'الأقسام الفرعية', 'القسم الفرعي', 'التصنيفات', 'categories'],
         'current_price'    => ['السعر الحالي (ريال)'],
-        'regular_price'    => ['السعر الأصلي (ريال)', 'السعر الأساسي', 'regular_price'],
+        'regular_price'    => ['السعر الأصلي (ريال)', 'السعر الأساسي', 'السعر', 'regular_price'],
         'sale_price'       => ['سعر العرض', 'sale_price'],
         'in_stock'         => ['متوفر', 'حالة المخزون', 'stock_status'],
         'stock_quantity'   => ['الكمية', 'الكمية بالمخزون', 'stock_quantity'],
@@ -278,6 +279,7 @@ class ExcelProductImportService
             'description'       => $get('description'),
             'description_en'    => $get('description_en'),
             'short_description' => $get('short_description'),
+            'short_description_en' => $get('short_description_en'),
             'categories'        => $get('categories'),
             'regular_price'     => $regular !== null ? round((float) $regular, 2) : 0,
             'sale_price'        => $sale !== null ? round((float) $sale, 2) : null,
@@ -313,7 +315,7 @@ class ExcelProductImportService
         $product->sale_price = $data['sale_price'];
 
         // الحقول الاختيارية: لا تُحدّث إلا إذا كانت لها قيمة في الملف
-        foreach (['name_en', 'barcode', 'description', 'description_en', 'short_description'] as $f) {
+        foreach (['name_en', 'barcode', 'description', 'description_en', 'short_description', 'short_description_en'] as $f) {
             if ($data[$f] !== null) {
                 $product->{$f} = (string) $data[$f];
             }

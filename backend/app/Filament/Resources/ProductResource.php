@@ -3,6 +3,7 @@
 namespace App\Filament\Resources;
 
 use App\Filament\Exports\ProductExporter;
+use App\Filament\Pages\ProductAiStudio;
 use App\Filament\Resources\ProductResource\Pages;
 use App\Filament\Resources\ProductResource\RelationManagers\VariationsRelationManager;
 use App\Filament\RelationManagers\ActivityLogRelationManager;
@@ -640,6 +641,12 @@ class ProductResource extends Resource
                     ->query(fn($query) => $query->whereNotNull('sale_price')),
             ])
             ->actions([
+                Action::make('aiStudio')
+                    ->label('تحسين بالـ AI')
+                    ->icon('heroicon-o-sparkles')
+                    ->color('info')
+                    ->url(fn (Product $record): string => ProductAiStudio::getUrl(['product_id' => $record->id]))
+                    ->visible(fn (): bool => ProductAiStudio::canAccess()),
                 EditAction::make()->label('تعديل'),
                 ReplicateAction::make()
                     ->label('نسخ')

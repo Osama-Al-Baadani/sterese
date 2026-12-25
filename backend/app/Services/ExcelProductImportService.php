@@ -388,6 +388,7 @@ class ExcelProductImportService
         }
         $activeParentId = $rowParentId;
         if ($data['categories'] !== null) {
+            $hasExplicitPath = str_contains((string) $data['categories'], '←');
             $ids = collect(preg_split('/[,،]/u', (string) $data['categories']))
                 ->map(fn ($n) => trim($n))
                 ->filter()
@@ -396,8 +397,8 @@ class ExcelProductImportService
                 ->unique()
                 ->values()
                 ->all();
-            // ربط المنتج بالأقسام الفرعية + القسم الرئيسي للورقة (إن وُجد)
-            if ($activeParentId) {
+            // ربط المنتج بالأقسام الفرعية + القسم الرئيسي للورقة (إن وُجد ولم يكن المسار محدداً بالكامل بـ ←)
+            if ($activeParentId && ! $hasExplicitPath) {
                 $ids[] = $activeParentId;
                 $ids = array_values(array_unique($ids));
             }
@@ -441,6 +442,9 @@ class ExcelProductImportService
     private function resolveCategoryId(string $name, ?int $parentId = null): ?int
     {
         $name = trim($name);
+        if (str_contains($name, '←')) {
+            return $this->categoryCache['path:' . $name] ??= Category::resolveByNameOrPath($name)?->id;
+        }
         $effectiveParentId = $parentId ?? $this->parentCategoryId;
         $cacheKey = ($effectiveParentId ?? 0) . ':' . $name;
         if ($effectiveParentId) {
